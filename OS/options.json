@@ -41,7 +41,7 @@
     "password": "esp-os-1234"
   },
   "bluetooth": {
-    "enabled": false,
+    "enabled": true,
     "name": "ESP-OS"
   }
 }

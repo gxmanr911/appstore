@@ -41,6 +41,8 @@
   },
   "timing": {
     "splash_ms": 350,
-    "error_min_ms": 700
+    "error_min_ms": 700,
+    "dim_ms": 30000,
+    "dim_brightness": 15
   }
 }

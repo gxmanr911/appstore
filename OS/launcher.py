@@ -873,7 +873,16 @@ class Launcher:
         except Exception as e:
             print("[os] dim failed:", e)
         print("[os] idle dim")
-        self.draw_idle()
+        try:
+            self.draw_idle()
+        except Exception as e:
+            print("[os] idle draw failed:", e)
+            self.dimmed = False
+            try:
+                display.set_brightness(self.normal_brightness)
+            except Exception:
+                pass
+            self.draw()
 
     def wake_from_dim(self):
         if not self.dimmed:
@@ -1003,6 +1012,12 @@ class Launcher:
                     sys.print_exception(e)
                 except Exception:
                     pass
+                if self.dimmed:
+                    self.dimmed = False
+                    try:
+                        display.set_brightness(self.normal_brightness)
+                    except Exception:
+                        pass
                 # recover UI instead of crashing
                 try:
                     self._clamp_scroll()
