@@ -422,8 +422,21 @@ def _convert_chunk(data, state):
     state["carry"] = buf[used:]
     mono = array("h")
     if state["bits"] == 16:
+        data = bytes(buf[:used])
         vals = array("h")
-        vals.frombytes(buf[:used])
+        if hasattr(vals, "frombytes"):
+            vals.frombytes(data)
+        else:
+            try:
+                vals = array("h", struct.unpack(
+                    "<%dh" % (len(data) // 2), data))
+            except Exception:
+                vals = array("h")
+                for i in range(0, len(data), 2):
+                    v = data[i] | (data[i + 1] << 8)
+                    if v & 0x8000:
+                        v -= 0x10000
+                    vals.append(v)
         if state["channels"] == 1:
             mono = vals
         else:
