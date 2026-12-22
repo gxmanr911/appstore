@@ -34,6 +34,9 @@ _app_dir = _here[: _here.rfind("/")] if "/" in _here else "."
 
 import hardware as hw  # noqa: E402
 
+# Use this app's settings.json, not a cached hardware.py path from another app.
+hw.SETTINGS_PATH = (_app_dir + "/settings.json") if _app_dir else "settings.json"
+
 try:
     import socket
 except Exception:
