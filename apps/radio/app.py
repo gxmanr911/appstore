@@ -1,0 +1,659 @@
+"""Radio player for esp-OS.
+
+Streams uncompressed WAV/PCM stations through the ES8311 speaker.
+
+Edit settings.json in this folder to add stations:
+
+  {
+    "volume": 70,
+    "stations": [
+      {"name": "My Station", "url": "http://example.com/live.wav"}
+    ]
+  }
+
+Supported streams: 8-bit or 16-bit PCM WAV, mono or stereo, any sample rate
+(resampled to 16 kHz mono). Raw PCM streams need Content-Type audio/pcm or
+audio/L16 and must be 16 kHz mono 16-bit.
+MP3, AAC, OGG, Opus and FLAC streams cannot be decoded by this app.
+
+Controls:
+  Tap a station row  - play or stop that station
+  Drag list          - scroll
+  Tap - / STOP / +   - volume down, stop, volume up
+  Press BOOT         - stop and exit to the app list
+"""
+
+import json
+import struct
+import time
+
+_here = __file__.replace("\\", "/")
+_app_dir = _here[: _here.rfind("/")] if "/" in _here else "."
+
+import hardware as hw  # noqa: E402
+
+try:
+    import socket
+except Exception:
+    socket = None
+
+try:
+    import ssl
+except Exception:
+    try:
+        import ussl as ssl
+    except Exception:
+        ssl = None
+
+try:
+    from array import array
+except Exception:
+    array = None
+
+BG = (0, 0, 0)
+TEXT = (51, 255, 102)
+MUTED = (31, 170, 68)
+ACCENT = (0, 255, 102)
+LINE = (0, 70, 30)
+WARN = (255, 80, 110)
+
+ROW_TOP = 72
+ROW_STEP = 42
+ROW_H = 38
+VISIBLE = 4
+BTN_Y = 272
+BTN_H = 42
+BTN_VOL_DN = (74, BTN_Y, 90, BTN_H)
+BTN_STOP = (188, BTN_Y, 90, BTN_H)
+BTN_VOL_UP = (302, BTN_Y, 90, BTN_H)
+
+
+def _clip(screen, text, max_width):
+    text = str(text)
+    if screen.text_width(text, 2) <= max_width:
+        return text
+    if max_width <= screen.text_width("..", 2):
+        return ".."
+    cut = len(text)
+    while cut > 1:
+        cut -= 1
+        test = text[:cut] + ".."
+        if screen.text_width(test, 2) <= max_width:
+            return test
+    return ".."
+
+
+def _in_rect(rect, x, y):
+    return (rect[0] <= x < rect[0] + rect[2] and
+            rect[1] <= y < rect[1] + rect[3])
+
+
+def _parse_url(url):
+    scheme = "http"
+    rest = str(url)
+    pos = rest.find("://")
+    if pos > 0:
+        scheme = rest[:pos].lower()
+        rest = rest[pos + 3:]
+    pos = rest.find("/")
+    if pos < 0:
+        hostport = rest
+        path = "/"
+    else:
+        hostport = rest[:pos]
+        path = rest[pos:]
+    port = 443 if scheme == "https" else 80
+    host = hostport
+    if ":" in hostport:
+        parts = hostport.split(":", 1)
+        host = parts[0]
+        try:
+            port = int(parts[1])
+        except Exception:
+            pass
+    return scheme, host, port, path
+
+
+def _header_value(head, name):
+    lines = head.split(b"\r\n")
+    key = (name.lower() + ":").encode()
+    for i in range(1, len(lines)):
+        low = lines[i].lower()
+        if low.startswith(key):
+            return lines[i][len(key):].strip().decode()
+    return None
+
+
+def _resolve_location(current, loc):
+    if loc.startswith("http://") or loc.startswith("https://"):
+        return loc
+    scheme, host, port, path = _parse_url(current)
+    if loc.startswith("/"):
+        return scheme + "://" + host + loc
+    base = path[:path.rfind("/") + 1] if "/" in path else "/"
+    return scheme + "://" + host + base + loc
+
+
+def _close_sock(sock):
+    if sock is not None:
+        try:
+            sock.close()
+        except Exception:
+            pass
+
+
+def _wrap_tls(sock, host):
+    if hasattr(ssl, "wrap_socket"):
+        try:
+            return ssl.wrap_socket(sock, server_hostname=host)
+        except TypeError:
+            return ssl.wrap_socket(sock)
+    try:
+        ctx = ssl.create_default_context()
+    except Exception:
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    return ctx.wrap_socket(sock, server_hostname=host)
+
+
+def _open_stream(url):
+    if socket is None:
+        return None, None, "NO SOCKET"
+    current = str(url).strip()
+    if not (current.startswith("http://") or current.startswith("https://")):
+        return None, None, "BAD URL"
+    for _ in range(5):
+        scheme, host, port, path = _parse_url(current)
+        try:
+            addr = socket.getaddrinfo(host, port)[0][-1]
+        except Exception as e:
+            print("[radio] dns failed:", e)
+            return None, None, "DNS FAILED"
+        sock = None
+        try:
+            sock = socket.socket()
+            sock.settimeout(10)
+            sock.connect(addr)
+            if scheme == "https":
+                if ssl is None:
+                    _close_sock(sock)
+                    return None, None, "NO TLS"
+                sock = _wrap_tls(sock, host)
+            req = "GET " + path + " HTTP/1.1\r\n"
+            req += "Host: " + host + "\r\n"
+            req += "User-Agent: esp-os-radio\r\n"
+            req += "Accept: */*\r\n"
+            req += "Icy-MetaData: 0\r\n"
+            req += "Connection: close\r\n\r\n"
+            if hasattr(sock, "write"):
+                sock.write(req.encode())
+            else:
+                sock.sendall(req.encode())
+            data = b""
+            while b"\r\n\r\n" not in data and len(data) < 8192:
+                chunk = sock.recv(512)
+                if not chunk:
+                    break
+                data += chunk
+        except Exception as e:
+            print("[radio] connect failed:", e)
+            _close_sock(sock)
+            return None, None, "CONNECT FAILED"
+        sep = data.find(b"\r\n\r\n")
+        if sep < 0:
+            _close_sock(sock)
+            return None, None, "NO HTTP REPLY"
+        head = data[:sep]
+        body = data[sep + 4:]
+        status = 0
+        lines = head.split(b"\r\n")
+        if lines:
+            parts = lines[0].split()
+            if len(parts) >= 2:
+                try:
+                    status = int(parts[1])
+                except Exception:
+                    status = 0
+        if status in (301, 302, 303, 307, 308):
+            loc = _header_value(head, "location")
+            _close_sock(sock)
+            if not loc:
+                return None, None, "BAD REDIRECT"
+            current = _resolve_location(current, loc)
+            continue
+        if status != 200:
+            _close_sock(sock)
+            return None, None, "HTTP %d" % status
+        ctype = (_header_value(head, "content-type") or "").lower()
+        info = {
+            "content_type": ctype,
+            "body": body,
+            "url": current,
+        }
+        return sock, info, None
+    return None, None, "TOO MANY REDIRECTS"
+
+
+def _fill(sock, buf, need):
+    while len(buf) < need:
+        try:
+            chunk = sock.recv(1024)
+        except Exception as e:
+            print("[radio] recv failed:", e)
+            return False
+        if not chunk:
+            return False
+        buf.extend(chunk)
+    return True
+
+
+def _read_wav_header(sock, initial):
+    buf = bytearray(initial)
+    if not _fill(sock, buf, 12):
+        return None, "NO WAV DATA", b""
+    if buf[0:4] != b"RIFF" or buf[8:12] != b"WAVE":
+        return None, "NOT WAV/PCM", b""
+    pos = 12
+    fmt = None
+    while True:
+        if pos > 65536:
+            return None, "BAD WAV HEADER", b""
+        if not _fill(sock, buf, pos + 8):
+            return None, "NO WAV DATA", b""
+        cid = bytes(buf[pos:pos + 4])
+        size = struct.unpack("<I", bytes(buf[pos + 4:pos + 8]))[0]
+        if cid == b"data":
+            if fmt is None:
+                return None, "BAD WAV", b""
+            if fmt["format"] != 1:
+                return None, "NOT PCM WAV", b""
+            if fmt["bits"] not in (8, 16):
+                return None, "NEED 8/16 BIT WAV", b""
+            if fmt["channels"] not in (1, 2):
+                return None, "NEED MONO/STEREO", b""
+            if fmt["rate"] < 8000 or fmt["rate"] > 96000:
+                return None, "BAD SAMPLE RATE", b""
+            return fmt, None, bytes(buf[pos + 8:])
+        if cid == b"fmt ":
+            if size < 16:
+                return None, "BAD WAV FMT", b""
+            if not _fill(sock, buf, pos + 8 + size):
+                return None, "NO WAV DATA", b""
+            vals = struct.unpack("<HHIIHH",
+                                 bytes(buf[pos + 8:pos + 24]))
+            fmt = {
+                "format": vals[0],
+                "channels": vals[1],
+                "rate": vals[2],
+                "byte_rate": vals[3],
+                "block_align": vals[4],
+                "bits": vals[5],
+            }
+            pos += 8 + size + (size & 1)
+            continue
+        skip = 8 + size + (size & 1)
+        if pos + skip > 65536:
+            return None, "BAD WAV HEADER", b""
+        if not _fill(sock, buf, pos + skip):
+            return None, "NO WAV DATA", b""
+        pos += skip
+
+
+def _new_audio_state(fmt):
+    return {
+        "carry": b"",
+        "phase": 0.0,
+        "channels": fmt["channels"],
+        "rate": fmt["rate"],
+        "bits": fmt["bits"],
+    }
+
+
+def _convert_chunk(data, state):
+    if array is None:
+        return None
+    frame_size = state["channels"] * (2 if state["bits"] == 16 else 1)
+    buf = state["carry"] + bytes(data)
+    frames = len(buf) // frame_size
+    if frames <= 0:
+        state["carry"] = buf
+        return None
+    used = frames * frame_size
+    state["carry"] = buf[used:]
+    mono = array("h")
+    if state["bits"] == 16:
+        vals = array("h")
+        vals.frombytes(buf[:used])
+        if state["channels"] == 1:
+            mono = vals
+        else:
+            for i in range(0, len(vals), 2):
+                mono.append((vals[i] + vals[i + 1]) >> 1)
+    else:
+        if state["channels"] == 1:
+            for i in range(used):
+                mono.append((buf[i] - 128) << 8)
+        else:
+            for i in range(0, used, 2):
+                sample = ((buf[i] - 128) + (buf[i + 1] - 128)) >> 1
+                mono.append(sample << 8)
+    rate = state["rate"]
+    if rate == 16000:
+        return mono
+    step = float(rate) / 16000.0
+    out = array("h")
+    idx = state["phase"]
+    total = len(mono)
+    while idx < total:
+        out.append(mono[int(idx)])
+        idx += step
+    state["phase"] = idx - total
+    return out
+
+
+def _ensure_wifi():
+    try:
+        wifi = hw.WiFi()
+        if not wifi.is_connected():
+            wifi.connect()
+        return wifi
+    except Exception as e:
+        print("[radio] wifi error:", e)
+        return None
+
+
+def open_playback(station, speaker):
+    if not getattr(speaker, "ready_flag", False):
+        return None, "SPEAKER ERROR"
+    _ensure_wifi()
+    sock, info, err = _open_stream(station.get("url", ""))
+    if err is not None:
+        return None, err
+    ctype = info.get("content_type", "")
+    for codec in ("mpeg", "mp3", "aac", "ogg", "opus", "flac", "m3u"):
+        if codec in ctype:
+            _close_sock(sock)
+            return None, "MP3/AAC NOT SUPPORTED"
+    url_path = _parse_url(info.get("url", station.get("url", "")))[3]
+    low_path = url_path.lower().split("?")[0]
+    if (low_path.endswith(".m3u") or low_path.endswith(".m3u8") or
+            low_path.endswith(".pls")):
+        _close_sock(sock)
+        return None, "USE DIRECT STREAM URL"
+    if ("wav" in ctype or low_path.endswith(".wav") or
+            ctype in ("", "application/octet-stream")):
+        fmt, werr, leftover = _read_wav_header(sock, info.get("body", b""))
+        if werr is not None:
+            _close_sock(sock)
+            return None, werr
+    elif "pcm" in ctype or "l16" in ctype:
+        fmt = {"format": 1, "channels": 1, "rate": 16000, "bits": 16}
+        leftover = info.get("body", b"")
+    else:
+        _close_sock(sock)
+        return None, "NOT WAV/PCM"
+    try:
+        sock.settimeout(0.05)
+    except Exception:
+        pass
+    return {
+        "sock": sock,
+        "fmt": fmt,
+        "state": _new_audio_state(fmt),
+        "pending": leftover,
+        "last_data": time.ticks_ms(),
+    }, None
+
+
+def _load_config():
+    defaults = {"volume": 70, "stations": []}
+    cfg = hw.load_settings(defaults)
+    try:
+        volume = int(cfg.get("volume", 70))
+    except Exception:
+        volume = 70
+    volume = max(0, min(100, volume))
+    raw = cfg.get("stations", [])
+    if not isinstance(raw, list):
+        raw = []
+    stations = []
+    for item in raw:
+        if isinstance(item, str):
+            name = item.rstrip("/").rsplit("/", 1)[-1] or "Station"
+            stations.append({"name": name[:28], "url": item})
+        elif isinstance(item, dict):
+            url = item.get("url")
+            if not url:
+                continue
+            name = str(item.get("name") or "Station")
+            stations.append({"name": name[:28], "url": str(url)})
+    return stations, volume, cfg
+
+
+def _save_volume(cfg, volume):
+    cfg["volume"] = volume
+    try:
+        hw.save_settings(cfg)
+    except Exception as e:
+        print("[radio] save settings failed:", e)
+
+
+def draw_radio(screen, stations, scroll, playing, status, warn, volume):
+    screen.clear(BG)
+    screen.center_text("RADIO", 18, ACCENT, 3)
+    if status:
+        screen.center_text(_clip(screen, status, 340), 48,
+                           WARN if warn else (ACCENT if playing is not None
+                                              else MUTED), 2)
+
+    if not stations:
+        screen.center_text("NO STATIONS", 150, MUTED, 2)
+        screen.center_text("ADD WAV STREAMS IN settings.json", 178, MUTED, 2)
+    else:
+        max_scroll = max(0, len(stations) - VISIBLE)
+        if scroll > max_scroll:
+            scroll = max_scroll
+        if scroll < 0:
+            scroll = 0
+        for row in range(VISIBLE):
+            idx = scroll + row
+            if idx >= len(stations):
+                break
+            station = stations[idx]
+            y = ROW_TOP + row * ROW_STEP
+            color = ACCENT if idx == playing else LINE
+            screen.rect(64, y, 338, ROW_H, color, 2)
+            name = _clip(screen, station["name"], 205)
+            screen.text(name, 78, y + 12,
+                        TEXT if idx == playing else MUTED, None, 2)
+            if idx == playing:
+                screen.text_right("ON", 390, y + 12, ACCENT, None, 2)
+            else:
+                screen.text_right("TAP", 390, y + 12, MUTED, None, 2)
+
+    screen.center_text("VOL %d%%" % volume, 250, TEXT, 2)
+    screen.rect(BTN_VOL_DN[0], BTN_VOL_DN[1], BTN_VOL_DN[2],
+                BTN_VOL_DN[3], LINE, 2)
+    screen.center_text("-", BTN_Y + 14, TEXT, 2, cx=119)
+    screen.rect(BTN_STOP[0], BTN_STOP[1], BTN_STOP[2],
+                BTN_STOP[3], LINE, 2)
+    screen.center_text("STOP", BTN_Y + 14, TEXT, 2, cx=233)
+    screen.rect(BTN_VOL_UP[0], BTN_VOL_UP[1], BTN_VOL_UP[2],
+                BTN_VOL_UP[3], LINE, 2)
+    screen.center_text("+", BTN_Y + 14, TEXT, 2, cx=347)
+    screen.center_text("TAP STATION: PLAY/STOP", 372, MUTED, 2)
+    screen.center_text("BOOT: EXIT", 394, MUTED, 2)
+    screen.show()
+
+
+def _stop_stream(conn):
+    if conn is not None:
+        _close_sock(conn.get("sock"))
+
+
+def main():
+    screen = hw.Screen(auto_refresh=False)
+    touch = hw.TouchPad()
+    boot = hw.Button()
+
+    stations, volume, cfg = _load_config()
+    speaker = hw.Speaker(volume=volume)
+    if getattr(speaker, "ready_flag", False):
+        speaker.volume(volume)
+
+    scroll = 0
+    playing = None
+    conn = None
+    status = "TAP A STATION TO PLAY" if stations else "NO STATIONS"
+    warn = False
+    dirty = True
+
+    touching = False
+    touch_down = None
+    last_seen = 0
+    start_scroll = 0
+    max_d2 = 0
+    moved = False
+
+    while True:
+        now = time.ticks_ms()
+
+        if playing is not None and conn is not None:
+            sock = conn["sock"]
+            pending = conn.get("pending", b"")
+            data = None
+            got_none = False
+            if pending:
+                data = pending
+                conn["pending"] = b""
+            else:
+                try:
+                    data = sock.recv(1024)
+                except OSError:
+                    data = None
+                    got_none = True
+                except Exception as e:
+                    print("[radio] stream error:", e)
+                    data = b""
+            if data == b"":
+                _stop_stream(conn)
+                conn = None
+                playing = None
+                status = "STREAM ENDED"
+                warn = False
+                dirty = True
+            elif data:
+                pcm = _convert_chunk(data, conn["state"])
+                if pcm:
+                    speaker.write(pcm)
+                conn["last_data"] = now
+            elif got_none:
+                if time.ticks_diff(now, conn["last_data"]) > 12000:
+                    _stop_stream(conn)
+                    conn = None
+                    playing = None
+                    status = "STREAM TIMEOUT"
+                    warn = True
+                    dirty = True
+
+        p = touch.read()
+        if p is not None:
+            last_seen = now
+            if not touching:
+                touching = True
+                touch_down = p
+                start_scroll = scroll
+                max_d2 = 0
+                moved = False
+            else:
+                dx = p[0] - touch_down[0]
+                dy = p[1] - touch_down[1]
+                d2 = dx * dx + dy * dy
+                if d2 > max_d2:
+                    max_d2 = d2
+                if not moved and abs(dy) > 16 and abs(dy) > abs(dx):
+                    moved = True
+                if moved:
+                    delta = int(dy // ROW_STEP)
+                    new_scroll = start_scroll - delta
+                    max_scroll = max(0, len(stations) - VISIBLE)
+                    if new_scroll < 0:
+                        new_scroll = 0
+                    if new_scroll > max_scroll:
+                        new_scroll = max_scroll
+                    if new_scroll != scroll:
+                        scroll = new_scroll
+                        dirty = True
+        elif touching and time.ticks_diff(now, last_seen) >= 90:
+            if not moved and max_d2 <= 20 * 20:
+                x = touch_down[0]
+                y = touch_down[1]
+                if _in_rect(BTN_STOP, x, y):
+                    if playing is not None:
+                        _stop_stream(conn)
+                        conn = None
+                        playing = None
+                        status = "STOPPED"
+                        warn = False
+                        dirty = True
+                elif _in_rect(BTN_VOL_DN, x, y) or _in_rect(BTN_VOL_UP, x, y):
+                    if _in_rect(BTN_VOL_DN, x, y):
+                        volume = max(0, volume - 5)
+                    else:
+                        volume = min(100, volume + 5)
+                    speaker.volume(volume)
+                    _save_volume(cfg, volume)
+                    dirty = True
+                elif ROW_TOP <= y < ROW_TOP + VISIBLE * ROW_STEP:
+                    row = (y - ROW_TOP) // ROW_STEP
+                    idx = scroll + row
+                    if 0 <= idx < len(stations):
+                        if playing == idx:
+                            _stop_stream(conn)
+                            conn = None
+                            playing = None
+                            status = "STOPPED"
+                            warn = False
+                            dirty = True
+                        else:
+                            _stop_stream(conn)
+                            conn = None
+                            playing = None
+                            status = "CONNECTING " + stations[idx]["name"]
+                            warn = False
+                            draw_radio(screen, stations, scroll, playing,
+                                       status, False, volume)
+                            conn, err = open_playback(stations[idx], speaker)
+                            if err is not None:
+                                status = err
+                                warn = True
+                                dirty = True
+                            else:
+                                playing = idx
+                                status = "PLAYING " + stations[idx]["name"]
+                                warn = False
+                                dirty = True
+            touching = False
+            touch_down = None
+            max_d2 = 0
+            moved = False
+
+        if boot.was_pressed():
+            _stop_stream(conn)
+            conn = None
+            try:
+                speaker.close()
+            except Exception:
+                pass
+            print("[radio] exiting")
+            return
+
+        if dirty:
+            draw_radio(screen, stations, scroll, playing, status,
+                       warn, volume)
+            dirty = False
+
+        time.sleep_ms(10)
+
+
+if __name__ == "__main__":
+    main()

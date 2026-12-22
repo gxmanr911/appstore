@@ -1,0 +1,47 @@
+{
+  "apps_dir": "apps",
+  "apps": [
+    {
+      "name": "2048",
+      "folder": "2048",
+      "description": "Slide and join number tiles.",
+      "files": ["app.py", "hardware.py"]
+    },
+    {
+      "name": "Blackjack",
+      "folder": "blackjack",
+      "description": "Play Blackjack against the dealer.",
+      "files": ["app.py", "hardware.py"]
+    },
+    {
+      "name": "Device Info",
+      "folder": "device_info",
+      "description": "Show board, memory, WiFi and Bluetooth details.",
+      "files": ["app.py", "hardware.py"]
+    },
+    {
+      "name": "Radio",
+      "folder": "radio",
+      "description": "Play WAV/PCM internet radio streams.",
+      "files": ["app.py", "hardware.py", "settings.json"]
+    },
+    {
+      "name": "Settings",
+      "folder": "settings",
+      "description": "Change display, touch, WiFi and Bluetooth settings.",
+      "files": ["app.py", "hardware.py"]
+    },
+    {
+      "name": "Weather",
+      "folder": "weather",
+      "description": "Show current weather and forecast.",
+      "files": ["app.py", "hardware.py", "settings.json"]
+    },
+    {
+      "name": "Web Host",
+      "folder": "web_host",
+      "description": "Host web pages from the board.",
+      "files": ["app.py", "hardware.py", "site/index.html"]
+    }
+  ]
+}

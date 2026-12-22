@@ -1,0 +1,13 @@
+{
+  "volume": 70,
+  "stations": [
+    {
+      "name": "Sample WAV 16k",
+      "url": "https://raw.githubusercontent.com/rafaelreis-hotmart/Audio-Sample-files/master/sample.wav"
+    },
+    {
+      "name": "Sample WAV 44k",
+      "url": "https://download.samplelib.com/wav/sample-3s.wav"
+    }
+  ]
+}
