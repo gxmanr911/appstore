@@ -4,42 +4,49 @@
     {
       "name": "2048",
       "folder": "2048",
+      "updated": "2026-12-22",
       "description": "Slide and join number tiles.",
       "files": ["app.py", "hardware.py"]
     },
     {
       "name": "Blackjack",
       "folder": "blackjack",
+      "updated": "2026-12-22",
       "description": "Play Blackjack against the dealer.",
       "files": ["app.py", "hardware.py"]
     },
     {
       "name": "Device Info",
       "folder": "device_info",
+      "updated": "2026-12-22",
       "description": "Show board, memory, WiFi and Bluetooth details.",
       "files": ["app.py", "hardware.py"]
     },
     {
       "name": "Radio",
       "folder": "radio",
-      "description": "Play WAV/PCM internet radio streams.",
+      "updated": "2026-12-22",
+      "description": "Play internet radio streams.",
       "files": ["app.py", "hardware.py", "settings.json"]
     },
     {
       "name": "Settings",
       "folder": "settings",
+      "updated": "2026-12-22",
       "description": "Change display, touch, WiFi and Bluetooth settings.",
       "files": ["app.py", "hardware.py"]
     },
     {
       "name": "Weather",
       "folder": "weather",
+      "updated": "2026-12-22",
       "description": "Show current weather and forecast.",
       "files": ["app.py", "hardware.py", "settings.json"]
     },
     {
       "name": "Web Host",
       "folder": "web_host",
+      "updated": "2026-12-22",
       "description": "Host web pages from the board.",
       "files": ["app.py", "hardware.py", "site/index.html"]
     }
