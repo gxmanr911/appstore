@@ -159,6 +159,22 @@ def _url_path(text):
     return str(text).replace(" ", "%20")
 
 
+def _fresh_url(url):
+    """Add a cache-buster so GitHub raw always returns the newest file."""
+    parts = []
+    try:
+        parts.append(str(time.ticks_ms()))
+    except Exception:
+        pass
+    try:
+        parts.append(str(int(time.time())))
+    except Exception:
+        pass
+    stamp = "_".join(parts) if parts else "1"
+    sep = "&" if "?" in url else "?"
+    return url + sep + "cb=" + stamp
+
+
 def _safe_rel(path, single=False):
     text = str(path or "").replace("\\", "/").strip()
     if not text:
@@ -260,7 +276,7 @@ def fetch_manifest(source, index):
     if not murl:
         return None, "BAD SOURCE %d" % (index + 1)
     print("[appstore] manifest:", murl)
-    text = hw.http_get(murl, timeout=15)
+    text = hw.http_get(_fresh_url(murl), timeout=15)
     if text is None:
         return None, "FETCH FAILED %d" % (index + 1)
     try:
@@ -427,7 +443,7 @@ def check_app(app, apps_root, local_hw):
         if rel.lower() == "hardware.py":
             remote_hw = True
         url = entry.get("url")
-        data = hw.http_get_bytes(url, timeout=20)
+        data = hw.http_get_bytes(_fresh_url(url), timeout=20)
         if data is None:
             return {
                 "size": total,
@@ -443,6 +459,9 @@ def check_app(app, apps_root, local_hw):
             except Exception:
                 local = None
             if local != data:
+                print("[appstore] diff:", rel,
+                      "local", len(local) if local is not None else -1,
+                      "remote", len(data))
                 has_update = True
     if not remote_hw:
         try:
@@ -464,7 +483,7 @@ def install_app(app, apps_root, local_hw):
             has_hw = True
         url = entry.get("url")
         print("[appstore] get:", url)
-        data = hw.http_get_bytes(url, timeout=20)
+        data = hw.http_get_bytes(_fresh_url(url), timeout=20)
         if data is None:
             return False, "FAILED " + rel
         try:
