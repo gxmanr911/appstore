@@ -218,6 +218,8 @@ MAX_NAME_CHARS = max(1, int(_lay["max_name_chars"]))
 _tm = _section(_cfg, "timing")
 APP_SPLASH_MS = max(0, int(_tm["splash_ms"]))
 ERROR_MIN_MS = max(0, int(_tm["error_min_ms"]))
+DIM_MS = max(3000, int(_tm.get("dim_ms", 30000)))
+DIM_BRIGHTNESS = max(1, min(100, int(_tm.get("dim_brightness", 15))))
 
 
 # Runtime state (changed by display.init, not user settings)

@@ -20,6 +20,10 @@ import time
 import settings as config
 import display
 
+_DAYS = ("MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN")
+_MONTHS = ("JAN", "FEB", "MAR", "APR", "MAY", "JUN",
+           "JUL", "AUG", "SEP", "OCT", "NOV", "DEC")
+
 
 class GoHome(Exception):
     pass
@@ -467,6 +471,12 @@ class Launcher:
         self.targets = []
         self.last_minute = -1
         self.last_battery_ms = time.ticks_ms()
+        self.last_input_ms = time.ticks_ms()
+        self.dimmed = False
+        try:
+            self.normal_brightness = display.brightness_percent()
+        except Exception:
+            self.normal_brightness = 100
         print("[os] app directory:", self.app_dir)
         print("[os] found %d app(s): %s" % (len(self.apps), ", ".join(a["name"] for a in self.apps)))
 
@@ -813,6 +823,75 @@ class Launcher:
             except ValueError:
                 print("[os] enter a number")
 
+    def draw_idle(self):
+        """Dimmed idle screen: black background with a large clock."""
+        p = _palette()
+        display.fill((0, 0, 0))
+        clock = "--:--"
+        date = "NO CLOCK"
+        try:
+            now = time.localtime()
+            if len(now) >= 7:
+                hh = int(now[3])
+                mm = int(now[4])
+                self.last_minute = hh * 60 + mm
+                h12 = hh % 12
+                if h12 == 0:
+                    h12 = 12
+                clock = "%d:%02d" % (h12, mm)
+                wd = int(now[6]) % 7
+                date = "%s %02d %s" % (
+                    _DAYS[wd], int(now[2]), _MONTHS[(int(now[1]) - 1) % 12])
+            else:
+                self.last_minute = -1
+        except Exception:
+            self.last_minute = -1
+        tw = display.text_width(clock, 8)
+        display.text(clock, max(0, (config.WIDTH - tw) // 2), 158,
+                     p["accent"], scale=8)
+        dw = display.text_width(date, 3)
+        display.text(date, max(0, (config.WIDTH - dw) // 2), 288,
+                     p["text"], scale=3)
+        hint = "TAP TO WAKE"
+        hw = display.text_width(hint, 2)
+        display.text(hint, max(0, (config.WIDTH - hw) // 2), 376,
+                     p["muted"], scale=2)
+        display.refresh()
+
+    def enter_dim(self):
+        self.dimmed = True
+        self.press_target = None
+        self.down_point = None
+        self.last_point = None
+        self.last_drag_point = None
+        self.moved = False
+        self.prev_down = False
+        try:
+            self.normal_brightness = display.brightness_percent()
+            display.set_brightness(
+                max(1, min(100, int(getattr(config, "DIM_BRIGHTNESS", 15)))))
+        except Exception as e:
+            print("[os] dim failed:", e)
+        print("[os] idle dim")
+        self.draw_idle()
+
+    def wake_from_dim(self):
+        if not self.dimmed:
+            return
+        self.dimmed = False
+        self.press_target = None
+        self.down_point = None
+        self.last_point = None
+        self.last_drag_point = None
+        self.moved = False
+        self.last_input_ms = time.ticks_ms()
+        try:
+            display.set_brightness(self.normal_brightness)
+        except Exception as e:
+            print("[os] brightness restore failed:", e)
+        print("[os] wake from idle")
+        self.draw()
+
     def run(self):
         if not display.ready():
             self._console_loop()
@@ -828,6 +907,30 @@ class Launcher:
                 self.pending_app = _ble_poll_home(self.apps)
                 action = self.poll()
                 now_ms = time.ticks_ms()
+                active = bool(self.prev_down or action is not None or
+                              self.pending_app is not None)
+                if self.dimmed:
+                    if active:
+                        self.wake_from_dim()
+                        if self.pending_app is None:
+                            action = None
+                    else:
+                        now_t = getattr(time, "localtime", lambda: ())()
+                        minute = (now_t[3] * 60 + now_t[4]
+                                  if len(now_t) >= 5 else -1)
+                        if minute >= 0 and minute != self.last_minute:
+                            self.draw_idle()
+                    if self.dimmed:
+                        time.sleep_ms(config.TOUCH_POLL_MS)
+                        continue
+                elif active:
+                    self.last_input_ms = now_ms
+                elif (not self.prev_down and self.momentum == 0.0 and
+                      time.ticks_diff(now_ms, self.last_input_ms) >=
+                      int(getattr(config, "DIM_MS", 30000))):
+                    self.enter_dim()
+                    time.sleep_ms(config.TOUCH_POLL_MS)
+                    continue
                 if (action is not None and action.get("kind") != "scroll"
                         and time.ticks_diff(now_ms, nav_lock_until) < 0):
                     # ignore tap actions during debounce; scrolling stays live
@@ -844,6 +947,11 @@ class Launcher:
                         self.last_point = None
                         self.down_point = None
                         self.last_drag_point = None
+                        self.last_input_ms = time.ticks_ms()
+                        try:
+                            self.normal_brightness = display.brightness_percent()
+                        except Exception:
+                            pass
                         self.draw()
                         nav_lock_until = time.ticks_ms() + 250
                     elif kind == "scroll":
@@ -871,6 +979,11 @@ class Launcher:
                     self.last_point = None
                     self.down_point = None
                     self.last_drag_point = None
+                    self.last_input_ms = time.ticks_ms()
+                    try:
+                        self.normal_brightness = display.brightness_percent()
+                    except Exception:
+                        pass
                     self.draw()
                     nav_lock_until = time.ticks_ms() + 250
                 if self.last_minute >= 0:
