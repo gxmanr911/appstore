@@ -166,7 +166,7 @@ def _format_hm(local_secs):
     if local_secs is None:
         return "--:--"
     y, mo, d, hh, mm, weekday = _clock_parts(local_secs)
-    return "%d:%02d %s" % (hh % 12 or 12, mm, "AM" if hh < 12 else "PM")
+    return "%d:%02d %s" % (hh % 12 or 12, mm, "" if hh < 12 else "")
 
 
 def _geocode(city):

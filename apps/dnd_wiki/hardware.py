@@ -9,7 +9,8 @@ This one file gives an app easy access to:
   Button   - BOOT button on GPIO0
   Battery  - battery voltage, percent and charging status
   led()    - the small board LED on GPIO5
-  WiFi     - connect, scan, IP address, signal strength
+  WiFi     - connect, scan, IP address, signal strength, or host your own
+             network (access point) with start_ap() / stop_ap()
   Bluetooth - BLE UART peripheral: advertise, send, receive, scan
   http_get() / get_json() - simple internet requests
   Time     - internet clock sync, timezone, date/time format
@@ -703,12 +704,21 @@ class WiFi:
 
     def __init__(self):
         self.sta = None
+        self.ap = None
+        self.network = None
         try:
             import network
+            self.network = network
             self.sta = network.WLAN(network.STA_IF)
             self.sta.active(True)
         except Exception as e:
             print("[hw] wifi unavailable:", e)
+        try:
+            if self.network is not None:
+                self.ap = self.network.WLAN(self.network.AP_IF)
+        except Exception as e:
+            print("[hw] wifi AP unavailable:", e)
+            self.ap = None
 
     def connect(self, ssid=None, password=None, timeout_ms=None):
         """Connect to WiFi. Uses options.json values when not given."""
@@ -785,6 +795,82 @@ class WiFi:
         except Exception:
             return []
 
+    # --- Host your own network (WiFi access point) ---
+    def start_ap(self, ssid=None, password=None):
+        """Start a hotspot. Returns True when the access point is active."""
+        if self.ap is None:
+            print("[hw] wifi AP unavailable")
+            return False
+        if ssid is None:
+            ssid = getattr(config, "WIFI_AP_SSID", "") if config is not None else ""
+        ssid = str(ssid or "").strip()
+        if not ssid:
+            ssid = "ESP-OS-AP"
+        if password is None:
+            password = getattr(config, "WIFI_AP_PASSWORD", "") if config is not None else ""
+        password = str(password or "")
+        try:
+            self.ap.active(True)
+            authmode = 0
+            if password:
+                if len(password) < 8:
+                    print("[hw] wifi AP password needs 8+ chars")
+                    return False
+                authmode = getattr(self.network, "AUTH_WPA_WPA2_PSK", 4)
+            try:
+                self.ap.config(essid=ssid, password=password,
+                               authmode=authmode)
+            except Exception:
+                self.ap.config(essid=ssid, password=password)
+            try:
+                self.ap.ifconfig(("192.168.4.1", "255.255.255.0",
+                                  "192.168.4.1", "8.8.8.8"))
+            except Exception:
+                pass
+            print("[hw] wifi hotspot on:", ssid, self.ap_ip())
+            return True
+        except Exception as e:
+            print("[hw] wifi hotspot failed:", e)
+            return False
+
+    def stop_ap(self):
+        """Stop the hotspot."""
+        if self.ap is None:
+            return False
+        try:
+            self.ap.active(False)
+            return True
+        except Exception:
+            return False
+
+    def is_ap_active(self):
+        try:
+            return bool(self.ap is not None and self.ap.active())
+        except Exception:
+            return False
+
+    def ap_ip(self):
+        """Return the hotspot IP address as a string."""
+        try:
+            return self.ap.ifconfig()[0] if self.ap is not None else ""
+        except Exception:
+            return ""
+
+    def ap_ssid(self):
+        try:
+            return str(self.ap.config("essid")) if self.ap is not None else ""
+        except Exception:
+            return ""
+
+    def ap_clients(self):
+        """Return a list of (mac, rssi) for devices on the hotspot."""
+        try:
+            if self.ap is None:
+                return []
+            return list(self.ap.status("stations") or [])
+        except Exception:
+            return []
+
 
 # ---------------------------------------------------------------------------
 # Bluetooth (BLE)
@@ -817,7 +903,8 @@ class Bluetooth:
     # Slots 0-3 are global (App, Open App, Home, Status). Slots 4-7 are for apps.
     _SLOT_TYPES = ("text", "button", "button", "status",
                    "button", "button", "button", "text",
-                   "text", "text", "button", "status")
+                   "text", "text", "button", "status",
+                   "button", "text", "text", "status")
 
     def __init__(self, name="ESP-OS", advertise=True, rxbuf=256):
         self.ble = None

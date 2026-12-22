@@ -8,6 +8,7 @@ Pages:
   DISPLAY - brightness, rotation, touch X/Y flip
   NETWORK - WiFi on/off, SSID, password, IP address, signal strength
   BLUETOOTH - Bluetooth on/off, name, status, connected devices
+  HOTSPOT - host your own WiFi network (name, password, status, clients)
 
 Controls:
   Tap a row      - change the value (left half lowers, right half raises)
@@ -189,6 +190,28 @@ def draw_network(screen, wifi_on, ssid, connected, ip, rssi, password_set=False)
         sig_color = MUTED
     _draw_value_row(screen, 3, "IP", ip_text, TEXT if connected else MUTED)
     _draw_value_row(screen, 4, "SIGNAL", sig_text, sig_color)
+    screen.center_text("TAP SSID/PASSWORD TO EDIT", 320, MUTED, 2)
+    _draw_footer(screen)
+    screen.show()
+
+
+def draw_hotspot(screen, ap_on, ap_ssid, ip, clients, password_set=False):
+    _draw_header(screen, "HOTSPOT")
+    _draw_value_row(screen, 0, "HOTSPOT", "ON" if ap_on else "OFF",
+                    ACCENT if ap_on else MUTED)
+    _draw_value_row(screen, 1, "SSID", ap_ssid if ap_ssid else "NOT SET",
+                    TEXT if ap_ssid else MUTED)
+    _draw_value_row(screen, 2, "PASSWORD", "SET" if password_set else "OPEN",
+                    TEXT if password_set else MUTED)
+    if ap_on:
+        ip_text = ip if ip else "--"
+        client_text = "%d" % int(clients)
+    else:
+        ip_text = "OFF"
+        client_text = "--"
+    _draw_value_row(screen, 3, "IP", ip_text, TEXT if ap_on else MUTED)
+    _draw_value_row(screen, 4, "CLIENTS", client_text,
+                    TEXT if ap_on else MUTED)
     screen.center_text("TAP SSID/PASSWORD TO EDIT", 320, MUTED, 2)
     _draw_footer(screen)
     screen.show()
@@ -423,8 +446,8 @@ def send_ble_status(bt, brightness, rotation, wifi_on, wifi, bt_on):
         pass
 
 
-def setup_ble_controls(bt, ssid, password):
-    """Add WiFi controls to BLEManager so it can join a network."""
+def setup_ble_controls(bt, ssid, password, ap_ssid="", ap_pass=""):
+    """Add WiFi and hotspot controls to BLEManager."""
     if bt is None or getattr(bt, "ble", None) is None:
         return
     try:
@@ -435,6 +458,12 @@ def setup_ble_controls(bt, ssid, password):
                        value=password or "", max_bytes=64)
         bt.add_control("wifi_connect", "button", label="Connect WiFi", value=0)
         bt.add_control("wifi_status", "status", value="WIFI IDLE")
+        bt.add_control("ap_toggle", "button", label="Hotspot ON/OFF", value=0)
+        bt.add_control("ap_ssid", "text", label="Hotspot Name",
+                       value=ap_ssid or "", max_bytes=32)
+        bt.add_control("ap_pass", "text", label="Hotspot Pass",
+                       value=ap_pass or "", max_bytes=64)
+        bt.add_control("ap_status", "status", value="HOTSPOT OFF")
         bt.refresh_controls()
     except Exception as e:
         print("[settings] BLE wifi controls failed:", e)
@@ -669,6 +698,38 @@ def set_bluetooth_name(opts, name):
         pass
 
 
+def set_hotspot_enabled(opts, enabled):
+    try:
+        if "hotspot" not in opts or not isinstance(opts["hotspot"], dict):
+            opts["hotspot"] = {}
+        opts["hotspot"]["enabled"] = bool(enabled)
+    except Exception:
+        pass
+    _save_json(OPTIONS_PATH, opts)
+    try:
+        if hw.config is not None:
+            hw.config.WIFI_AP_ENABLED = bool(enabled)
+    except Exception:
+        pass
+
+
+def set_hotspot_credentials(opts, ssid, password):
+    try:
+        if "hotspot" not in opts or not isinstance(opts["hotspot"], dict):
+            opts["hotspot"] = {}
+        opts["hotspot"]["ssid"] = str(ssid)
+        opts["hotspot"]["password"] = str(password)
+    except Exception:
+        pass
+    _save_json(OPTIONS_PATH, opts)
+    try:
+        if hw.config is not None:
+            hw.config.WIFI_AP_SSID = str(ssid)
+            hw.config.WIFI_AP_PASSWORD = str(password)
+    except Exception:
+        pass
+
+
 def main():
     cfg = _load_json(CONFIG_PATH, {})
     opts = _load_json(OPTIONS_PATH, {})
@@ -712,11 +773,23 @@ def main():
     except Exception:
         bt_on = False
         bt_name = "ESP-OS"
+    ap_on = False
+    ap_ssid = "ESP-OS-AP"
+    ap_pass = "esp-os-1234"
+    try:
+        ap_section = opts.get("hotspot") or {}
+        ap_on = bool(ap_section.get("enabled", False))
+        ap_ssid = str(ap_section.get("ssid", "ESP-OS-AP")) or "ESP-OS-AP"
+        ap_pass = str(ap_section.get("password", "esp-os-1234"))
+    except Exception:
+        ap_on = False
+        ap_ssid = "ESP-OS-AP"
+        ap_pass = "esp-os-1234"
 
     screen = hw.Screen(auto_refresh=False)
     touch = hw.TouchPad()
     boot = hw.Button()
-    wifi = hw.WiFi() if wifi_on else None
+    wifi = hw.WiFi() if (wifi_on or ap_on) else None
     bt = None
     if bt_on:
         try:
@@ -725,7 +798,50 @@ def main():
             print("[settings] bluetooth init failed:", e)
             bt = None
 
-    setup_ble_controls(bt, ssid, password)
+    setup_ble_controls(bt, ssid, password, ap_ssid, ap_pass)
+
+    def start_ap_now(ssid_value, pass_value):
+        nonlocal ap_on, ap_ssid, ap_pass, wifi
+        ap_ssid = str(ssid_value).strip() or "ESP-OS-AP"
+        ap_pass = str(pass_value or "")
+        if ap_pass and len(ap_pass) < 8:
+            return False, "PASS NEEDS 8+ CHARS"
+        set_hotspot_credentials(opts, ap_ssid, ap_pass)
+        if wifi is None:
+            try:
+                wifi = hw.WiFi()
+            except Exception as e:
+                print("[settings] wifi init failed:", e)
+                wifi = None
+        if wifi is None:
+            return False, "NO WIFI"
+        ok = wifi.start_ap(ap_ssid, ap_pass)
+        ap_on = bool(ok)
+        set_hotspot_enabled(opts, ap_on)
+        if ok:
+            try:
+                ip = wifi.ap_ip()
+            except Exception:
+                ip = ""
+            return True, "HOTSPOT " + (str(ip) if ip else ap_ssid)
+        return False, "HOTSPOT FAIL"
+
+    def stop_ap_now():
+        nonlocal ap_on
+        if wifi is not None:
+            try:
+                wifi.stop_ap()
+            except Exception:
+                pass
+        ap_on = False
+        set_hotspot_enabled(opts, False)
+        return True, "HOTSPOT OFF"
+
+    if ap_on and wifi is not None:
+        try:
+            wifi.start_ap(ap_ssid, ap_pass)
+        except Exception as e:
+            print("[settings] hotspot start failed:", e)
 
     def connect_wifi_now(ssid_value, password_value):
         nonlocal wifi_on, wifi, ssid, password
@@ -876,7 +992,7 @@ def main():
                                 password = result[1]
                                 set_wifi_credentials(opts, ssid, password)
                             dirty = True
-                    else:
+                    elif page == 2:
                         if row == 0:
                             bt_on = not bt_on
                             set_bluetooth_enabled(opts, bt_on)
@@ -915,6 +1031,43 @@ def main():
                                         print("[settings] bluetooth restart failed:", e)
                                         bt = None
                             dirty = True
+                    else:
+                        if row == 0:
+                            if ap_on:
+                                ok, msg = stop_ap_now()
+                            else:
+                                ok, msg = start_ap_now(ap_ssid, ap_pass)
+                            msg = "HOTSPOT %s" % ("ON" if ap_on else "OFF")
+                            if bt is not None:
+                                try:
+                                    bt.set_control("ap_status", msg)
+                                except Exception:
+                                    pass
+                            dirty = True
+                        elif is_tap and row == 1:
+                            result = run_keyboard(screen, touch, boot,
+                                                  "EDIT HOTSPOT", ap_ssid, 32)
+                            if result[0] == "exit":
+                                print("[settings] exiting to app list")
+                                return
+                            if result[0] == "save":
+                                ap_ssid = result[1].strip() or "ESP-OS-AP"
+                                set_hotspot_credentials(opts, ap_ssid, ap_pass)
+                                if ap_on:
+                                    start_ap_now(ap_ssid, ap_pass)
+                            dirty = True
+                        elif is_tap and row == 2:
+                            result = run_keyboard(screen, touch, boot,
+                                                  "EDIT AP PASS", ap_pass, 64)
+                            if result[0] == "exit":
+                                print("[settings] exiting to app list")
+                                return
+                            if result[0] == "save":
+                                ap_pass = result[1]
+                                set_hotspot_credentials(opts, ap_ssid, ap_pass)
+                                if ap_on:
+                                    start_ap_now(ap_ssid, ap_pass)
+                            dirty = True
                 touch_down = None
                 touch_last = None
                 max_dx = 0
@@ -934,7 +1087,7 @@ def main():
                 held = time.ticks_diff(now, boot_down)
                 boot_down = None
                 if held >= 40:
-                    page = (page + 1) % 3
+                    page = (page + 1) % 4
                     dirty = True
 
         # BLEManager App/Open/Home controls shared by the launcher.
@@ -976,6 +1129,30 @@ def main():
                             pass
                         dirty = True
                         print("[settings] BLE wifi:", msg)
+                    if key in ("ap_ssid", "ap_pass"):
+                        text = bt.get_control_text(key)
+                        if key == "ap_ssid":
+                            ap_ssid = text.strip() or "ESP-OS-AP"
+                        else:
+                            ap_pass = text
+                        continue
+                    if key == "ap_toggle":
+                        if ap_on:
+                            ok, msg = stop_ap_now()
+                            status = "HOTSPOT OFF"
+                        else:
+                            got_ssid = bt.get_control_text("ap_ssid") or ap_ssid
+                            got_pass = bt.get_control_text("ap_pass")
+                            ok, msg = start_ap_now(got_ssid, got_pass)
+                            status = msg if ok else ("ERR " + msg)
+                        try:
+                            bt.set_control("ap_status", status)
+                            bt.set_control("ap_ssid", ap_ssid)
+                            bt.set_control("ap_pass", ap_pass)
+                        except Exception:
+                            pass
+                        dirty = True
+                        print("[settings] BLE hotspot:", status)
             except Exception as e:
                 print("[settings] BLE control poll failed:", e)
 
@@ -1018,6 +1195,44 @@ def main():
                         bt.send(("OK " if ok else "ERR ") + msg)
                         dirty = True
                         continue
+                    if low.startswith("ap ssid ") or low.startswith("hotspot ssid "):
+                        cut = 8 if low.startswith("ap ssid ") else 13
+                        ap_ssid = raw[cut:].strip() or "ESP-OS-AP"
+                        set_hotspot_credentials(opts, ap_ssid, ap_pass)
+                        try:
+                            bt.set_control("ap_ssid", ap_ssid)
+                        except Exception:
+                            pass
+                        bt.send("OK ap ssid")
+                        continue
+                    if low.startswith("ap pass ") or low.startswith("hotspot pass "):
+                        cut = 8 if low.startswith("ap pass ") else 13
+                        ap_pass = raw[cut:].strip()
+                        set_hotspot_credentials(opts, ap_ssid, ap_pass)
+                        try:
+                            bt.set_control("ap_pass", ap_pass)
+                        except Exception:
+                            pass
+                        bt.send("OK ap pass")
+                        continue
+                    if low in ("ap on", "hotspot on", "ap start", "hotspot start"):
+                        ok, msg = start_ap_now(ap_ssid, ap_pass)
+                        try:
+                            bt.set_control("ap_status", msg)
+                        except Exception:
+                            pass
+                        bt.send(("OK " if ok else "ERR ") + msg)
+                        dirty = True
+                        continue
+                    if low in ("ap off", "hotspot off", "ap stop", "hotspot stop"):
+                        ok, msg = stop_ap_now()
+                        try:
+                            bt.set_control("ap_status", msg)
+                        except Exception:
+                            pass
+                        bt.send("OK " + msg)
+                        dirty = True
+                        continue
                     (brightness, rotation, wifi_on, wifi, bt_on, bt,
                      changed) = handle_ble_command(
                         data, screen, cfg, opts, brightness, rotation,
@@ -1057,9 +1272,23 @@ def main():
                         connected = False
                 draw_network(screen, wifi_on, ssid, connected, ip, rssi,
                              bool(password))
-            else:
+            elif page == 2:
                 status, count = bluetooth_status(bt_on, bt)
                 draw_bluetooth(screen, bt_on, bt_name, status, count)
+            else:
+                ap_ip = ""
+                ap_clients = 0
+                active_ap = False
+                if wifi is not None:
+                    try:
+                        active_ap = bool(ap_on and wifi.is_ap_active())
+                        if active_ap:
+                            ap_ip = wifi.ap_ip()
+                            ap_clients = len(wifi.ap_clients())
+                    except Exception:
+                        active_ap = False
+                draw_hotspot(screen, active_ap, ap_ssid, ap_ip, ap_clients,
+                             bool(ap_pass))
             if bt is not None:
                 state_text = "WiFi %s  BT %s" % (
                     "on" if wifi_on else "off",
@@ -1070,6 +1299,15 @@ def main():
                             ip = wifi.ip()
                             if ip:
                                 state_text = "IP " + str(ip)
+                    except Exception:
+                        pass
+                if ap_on and wifi is not None:
+                    try:
+                        if wifi.is_ap_active():
+                            ip = wifi.ap_ip()
+                            if ip:
+                                state_text = "HOTSPOT " + str(ip)
+                                bt.set_control("ap_status", state_text)
                     except Exception:
                         pass
                 try:

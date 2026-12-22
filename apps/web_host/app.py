@@ -1,6 +1,7 @@
 """Web host app for esp-OS.
 
 Serves the files in the site/ folder over WiFi on port 80.
+It works on your router WiFi or on the board hotspot (see Settings - HOTSPOT).
 The screen shows WiFi, IP, URL, page count, request count, and last request.
 After 30 seconds with no touch, the screen turns black. Touch wakes it again.
 
@@ -274,6 +275,13 @@ def start_server(port=PORT):
 
 def _wifi_ip(wifi):
     try:
+        if wifi is not None and hasattr(wifi, "is_ap_active") and wifi.is_ap_active():
+            ip = wifi.ap_ip()
+            if ip and ip != "0.0.0.0":
+                return str(ip)
+    except Exception:
+        pass
+    try:
         if wifi is not None and wifi.is_connected():
             ip = wifi.ip()
             if ip and ip != "0.0.0.0":
@@ -283,24 +291,47 @@ def _wifi_ip(wifi):
     return ""
 
 
-def _connect_wifi():
-    """Connect WiFi once. Returns (wifi_obj_or_None, ip)."""
+def _network_setup():
+    """Start the board hotspot or join router WiFi.
+
+    Returns (wifi_obj_or_None, ip, label). The hotspot has priority when it
+    is turned on in Settings.
+    """
     wifi = None
     ip = ""
+    label = "WIFI"
     try:
+        hotspot = False
+        if hw.config is not None:
+            hotspot = bool(getattr(hw.config, "WIFI_AP_ENABLED", False))
+        if hotspot:
+            wifi = hw.WiFi()
+            if wifi.start_ap():
+                ssid = ""
+                try:
+                    ssid = wifi.ap_ssid()
+                except Exception:
+                    ssid = ""
+                if not ssid and hw.config is not None:
+                    ssid = str(getattr(hw.config, "WIFI_AP_SSID", ""))
+                ip = wifi.ap_ip()
+                label = "HOTSPOT " + (ssid or "ON")
+                print("[web] hotspot:", label, ip)
+                return wifi, ip, label
         enabled = True
         if hw.config is not None:
             enabled = bool(getattr(hw.config, "WIFI_ENABLED", True))
         if not enabled:
-            return None, ""
-        wifi = hw.WiFi()
+            return wifi, "", label
+        if wifi is None:
+            wifi = hw.WiFi()
         if not wifi.is_connected():
             wifi.connect()
         ip = _wifi_ip(wifi)
     except Exception as e:
         print("[web] wifi error:", e)
         ip = ""
-    return wifi, ip
+    return wifi, ip, label
 
 
 def draw_starting(screen):
@@ -319,14 +350,14 @@ def _draw_row(screen, index, label, value, value_color=TEXT):
     screen.text_right(value, 390, top + 10, value_color, None, 2)
 
 
-def draw_info(screen, state, pages, ip, error=""):
+def draw_info(screen, state, pages, ip, error="", net_label="WIFI"):
     screen.clear(BG)
     screen.center_text("WEB HOST", 26, ACCENT, 3)
     screen.center_text("LOCAL SITE SERVER", 60, MUTED, 2)
 
     connected = bool(ip)
-    _draw_row(screen, 0, "WIFI", "CONNECTED" if connected else "NO LINK",
-              TEXT if connected else WARN)
+    _draw_row(screen, 0, "NET", _clip(screen, net_label, 200) if connected
+              else "NO LINK", TEXT if connected else WARN)
     _draw_row(screen, 1, "IP", ip if ip else "--",
               TEXT if connected else MUTED)
     url = ("http://%s/" % ip) if connected else "--"
@@ -376,7 +407,8 @@ def main():
         bt = None
 
     draw_starting(screen)
-    wifi, ip = _connect_wifi()
+    wifi, ip, net_label = _network_setup()
+    state["net_label"] = net_label
 
     server = None
     error = ""
@@ -510,7 +542,18 @@ def main():
 
         if dirty and screen_on:
             ip = _wifi_ip(wifi)
-            draw_info(screen, state, pages, ip, error)
+            net_label = state.get("net_label", "WIFI")
+            if wifi is not None:
+                try:
+                    if hasattr(wifi, "is_ap_active") and wifi.is_ap_active():
+                        ssid = wifi.ap_ssid()
+                        if ssid:
+                            net_label = "HOTSPOT " + ssid
+                    else:
+                        net_label = "WIFI"
+                except Exception:
+                    pass
+            draw_info(screen, state, pages, ip, error, net_label)
             if bt is not None:
                 try:
                     status_text = "OFF" if server is None else "ON"
