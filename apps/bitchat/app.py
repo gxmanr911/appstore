@@ -162,6 +162,63 @@ def _make_identity(bt):
     return expanded, signing_pub, noise_pub, peer_id, nickname
 
 
+def open_bitchat_ble(hw, bt_name):
+    """Return (bt, ready). Rebuild the shared BLE object if it is old."""
+    bt = None
+    ready = False
+    try:
+        bt = hw.get_bluetooth(bt_name)
+    except Exception as e:
+        print("[bitchat] BLE get failed:", e)
+        bt = None
+
+    def is_ready(obj):
+        if obj is None or getattr(obj, "ble", None) is None:
+            return False
+        try:
+            return bool(getattr(obj, "bitchat_ready", lambda: False)())
+        except Exception:
+            return False
+
+    if is_ready(bt):
+        return bt, True
+
+    cfg = getattr(hw, "config", None)
+    try:
+        if (bt is None and cfg is not None and
+                hasattr(cfg, "BLUETOOTH_ENABLED") and
+                not bool(cfg.BLUETOOTH_ENABLED)):
+            return None, False
+    except Exception:
+        pass
+
+    # The shared BLE object may come from an older settings/hardware.py that
+    # has no BitChat service. Close it and start BLE with this app's copy.
+    if bt is not None:
+        print("[bitchat] rebuilding BLE for BitChat GATT")
+        try:
+            bt.close()
+        except Exception as e:
+            print("[bitchat] close old BLE failed:", e)
+    try:
+        new_bt = hw.Bluetooth(bt_name)
+    except Exception as e:
+        print("[bitchat] BLE rebuild failed:", e)
+        return None, False
+    if getattr(new_bt, "ble", None) is None:
+        print("[bitchat] BLE rebuild init failed")
+        return None, False
+    try:
+        import ble_bus
+        ble_bus.clear_bt()
+        ble_bus.set_bt(new_bt)
+    except Exception as e:
+        print("[bitchat] ble_bus update failed:", e)
+    ready = is_ready(new_bt)
+    print("[bitchat] BLE rebuilt, ready:", ready)
+    return new_bt, ready
+
+
 def main():
     screen = hw.Screen(auto_refresh=False)
     touch = hw.TouchPad()
@@ -176,7 +233,7 @@ def main():
     try:
         bt_name = str(getattr(getattr(hw, "config", None),
                               "BLUETOOTH_NAME", "ESP-OS") or "ESP-OS")
-        bt = hw.get_bluetooth(bt_name)
+        bt, ble_ok = open_bitchat_ble(hw, bt_name)
         if bt is not None and getattr(bt, "ble", None) is not None:
             bt.clear_app_controls()
             bt.add_control("msg", "text", label="Message", max_bytes=64)
@@ -184,16 +241,17 @@ def main():
             bt.add_control("clear", "button", label="CLEAR", value=0)
             bt.set_control("status", "BITCHAT READY")
             bt.refresh_controls()
-            ble_ok = bool(getattr(bt, "bitchat_ready", lambda: False)())
         else:
             bt = None
+            ble_ok = False
     except Exception as e:
         print("[bitchat] BLE setup failed:", e)
         bt = None
+        ble_ok = False
     if bt is None:
         status = "BLE OFF"
     elif not ble_ok:
-        status = "UPDATE ESP-OS BLE"
+        status = "NO BITCHAT GATT"
     else:
         status = "STARTING"
 
