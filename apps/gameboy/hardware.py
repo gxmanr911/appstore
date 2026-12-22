@@ -816,7 +816,8 @@ class Bluetooth:
     # Extra app control slots: fixed widget types so the phone UI stays valid.
     # Slots 0-3 are global (App, Open App, Home, Status). Slots 4-7 are for apps.
     _SLOT_TYPES = ("text", "button", "button", "status",
-                   "button", "button", "button", "text")
+                   "button", "button", "button", "text",
+                   "text", "text", "button", "status")
 
     def __init__(self, name="ESP-OS", advertise=True, rxbuf=256):
         self.ble = None
@@ -919,7 +920,7 @@ class Bluetooth:
                 (bt_uuid, rw, d),
                 (status_uuid, rd, d),
             ]
-            for i in range(8):
+            for i in range(len(self._SLOT_TYPES)):
                 slot_uuid = bluetooth.UUID(
                     "6E4000%02X-B5A3-F393-E0A9-E50E24DCCA9E" % (0x20 + i))
                 if self._SLOT_TYPES[i] == "status":
@@ -956,7 +957,7 @@ class Bluetooth:
                 self._slot_handles = []
                 self._slot_desc_handles = []
                 self._slot_handle_to_index = {}
-                for i in range(8):
+                for i in range(len(self._SLOT_TYPES)):
                     h = rest[i * 2]
                     dh = rest[i * 2 + 1]
                     self._slot_handles.append(h)
@@ -1054,7 +1055,7 @@ class Bluetooth:
             print("[hw] bluetooth control setup failed:", e)
 
     def _init_slot_controls(self):
-        for i in range(8):
+        for i in range(len(self._slot_handles)):
             self._slot_key_for_index[i] = None
             # Empty JSON hides unused slots in BLEManager.
             self.ble.gatts_write(self._slot_desc_handles[i], b"{}")
@@ -1126,7 +1127,7 @@ class Bluetooth:
                 self._slot_key_for_index[index] = None
                 index = None
             if index is None:
-                for i in range(4, 8):
+                for i in range(4, len(self._SLOT_TYPES)):
                     if (self._slot_key_for_index.get(i) is None and
                             self._SLOT_TYPES[i] == kind):
                         index = i
@@ -1139,6 +1140,11 @@ class Bluetooth:
         self._slot_key_for_index[index] = key
         self._slot_index_for_key[key] = index
         self._write_slot_descriptor(index, kind, label, max_bytes)
+        try:
+            self.ble.gatts_set_buffer(
+                self._slot_handles[index], max(1, int(max_bytes)), True)
+        except Exception:
+            pass
         if value is None:
             raw = b"\x00" if kind == "button" else b""
         elif kind in ("text", "status"):
@@ -1155,10 +1161,10 @@ class Bluetooth:
         return True
 
     def clear_app_controls(self):
-        """Clear app slots 4-7. Global App/Open/Home/Status stay."""
+        """Clear app slots (4 and up). Global App/Open/Home/Status stay."""
         if self.ble is None or not self._slot_handles:
             return
-        for i in range(4, 8):
+        for i in range(4, len(self._slot_handles)):
             old = self._slot_key_for_index.get(i)
             if old is not None:
                 self._slot_index_for_key.pop(old, None)

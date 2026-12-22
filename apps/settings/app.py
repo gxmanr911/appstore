@@ -423,6 +423,23 @@ def send_ble_status(bt, brightness, rotation, wifi_on, wifi, bt_on):
         pass
 
 
+def setup_ble_controls(bt, ssid, password):
+    """Add WiFi controls to BLEManager so it can join a network."""
+    if bt is None or getattr(bt, "ble", None) is None:
+        return
+    try:
+        bt.clear_app_controls()
+        bt.add_control("ssid", "text", label="WiFi Name",
+                       value=ssid or "", max_bytes=32)
+        bt.add_control("pass", "text", label="WiFi Password",
+                       value=password or "", max_bytes=64)
+        bt.add_control("wifi_connect", "button", label="Connect WiFi", value=0)
+        bt.add_control("wifi_status", "status", value="WIFI IDLE")
+        bt.refresh_controls()
+    except Exception as e:
+        print("[settings] BLE wifi controls failed:", e)
+
+
 def handle_ble_command(data, screen, cfg, opts, brightness, rotation,
                        wifi_on, wifi, bt_on, bt):
     """Apply one text command from the BLE UART RX characteristic."""
@@ -708,6 +725,38 @@ def main():
             print("[settings] bluetooth init failed:", e)
             bt = None
 
+    setup_ble_controls(bt, ssid, password)
+
+    def connect_wifi_now(ssid_value, password_value):
+        nonlocal wifi_on, wifi, ssid, password
+        ssid = str(ssid_value).strip()
+        password = str(password_value)
+        if not ssid:
+            return False, "NO WIFI NAME"
+        wifi_on = True
+        set_wifi_enabled(opts, True)
+        set_wifi_credentials(opts, ssid, password)
+        if wifi is None:
+            try:
+                wifi = hw.WiFi()
+            except Exception as e:
+                print("[settings] wifi init failed:", e)
+                wifi = None
+        if wifi is None:
+            return False, "NO WIFI"
+        try:
+            ok = wifi.connect(ssid, password, timeout_ms=6000)
+        except Exception as e:
+            print("[settings] wifi connect failed:", e)
+            ok = False
+        if ok:
+            try:
+                ip = wifi.ip()
+            except Exception:
+                ip = ""
+            return True, "WIFI OK " + (str(ip) if ip else ssid)
+        return False, "WIFI FAIL"
+
     page = 0
     dirty = True
     touch_down = None
@@ -895,7 +944,7 @@ def main():
                     ev = bt.poll_control()
                     if ev is None:
                         break
-                    key, _value = ev
+                    key, value = ev
                     if key == "home":
                         print("[settings] BLE home")
                         return
@@ -908,6 +957,25 @@ def main():
                             pass
                         print("[settings] BLE open:", name)
                         return
+                    if key in ("ssid", "pass"):
+                        text = bt.get_control_text(key)
+                        if key == "ssid":
+                            ssid = text
+                        else:
+                            password = text
+                        continue
+                    if key == "wifi_connect":
+                        got_ssid = bt.get_control_text("ssid") or ssid
+                        got_pass = bt.get_control_text("pass")
+                        ok, msg = connect_wifi_now(got_ssid, got_pass)
+                        try:
+                            bt.set_control("wifi_status", msg)
+                            bt.set_control("ssid", ssid)
+                            bt.set_control("pass", password)
+                        except Exception:
+                            pass
+                        dirty = True
+                        print("[settings] BLE wifi:", msg)
             except Exception as e:
                 print("[settings] BLE control poll failed:", e)
 
@@ -918,6 +986,38 @@ def main():
                     data = bt.wait_receive(0)
                     if data is None:
                         break
+                    try:
+                        raw = bytes(data).decode().replace("\x00", "").strip()
+                    except Exception:
+                        raw = ""
+                    low = raw.lower()
+                    if low.startswith("wifi ssid "):
+                        ssid = raw[10:].strip()
+                        set_wifi_credentials(opts, ssid, password)
+                        try:
+                            bt.set_control("ssid", ssid)
+                        except Exception:
+                            pass
+                        bt.send("OK wifi ssid")
+                        continue
+                    if low.startswith("wifi pass "):
+                        password = raw[10:].strip()
+                        set_wifi_credentials(opts, ssid, password)
+                        try:
+                            bt.set_control("pass", password)
+                        except Exception:
+                            pass
+                        bt.send("OK wifi pass")
+                        continue
+                    if low in ("wifi connect", "wifi join"):
+                        ok, msg = connect_wifi_now(ssid, password)
+                        try:
+                            bt.set_control("wifi_status", msg)
+                        except Exception:
+                            pass
+                        bt.send(("OK " if ok else "ERR ") + msg)
+                        dirty = True
+                        continue
                     (brightness, rotation, wifi_on, wifi, bt_on, bt,
                      changed) = handle_ble_command(
                         data, screen, cfg, opts, brightness, rotation,
