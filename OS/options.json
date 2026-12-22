@@ -1,0 +1,47 @@
+{
+  "board": "1.43C",
+  "display": {
+    "width": 466,
+    "height": 466,
+    "lcd_cs": 15,
+    "lcd_sck": 14,
+    "lcd_d0": 9,
+    "lcd_d1": 10,
+    "lcd_d2": 11,
+    "lcd_d3": 12,
+    "lcd_rst": 13,
+    "panel_types": [3, 2, 1],
+    "spi_bus": 1,
+    "spi_baudrate": 40000000
+  },
+  "touch": {
+    "sda": 47,
+    "scl": 48,
+    "rst": 16,
+    "int": 17,
+    "addr": 21,
+    "i2c_bus": 0,
+    "i2c_freq": 400000
+  },
+  "apps": {
+    "dirs": ["apps", "/apps"],
+    "module": "app.py",
+    "icon": "icon.png"
+  },
+  "wifi": {
+    "enabled": true,
+    "ssid": "DKRomero04 2.4 GHz",
+    "password": "rydermc1",
+    "hostname": "esp-os",
+    "timeout_ms": 10000
+  },
+  "hotspot": {
+    "enabled": false,
+    "ssid": "ESP-OS-AP",
+    "password": "esp-os-1234"
+  },
+  "bluetooth": {
+    "enabled": false,
+    "name": "ESP-OS"
+  }
+}

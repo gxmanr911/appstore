@@ -12,7 +12,8 @@ Pages:
 
 Controls:
   Tap a row      - change the value (left half lowers, right half raises)
-  BOOT button    - switch page (DISPLAY / NETWORK)
+  Tap UPDATE     - pull the newest OS files from OS/ in the GitHub repo
+  BOOT button    - switch page (DISPLAY / NETWORK / BLUETOOTH / HOTSPOT)
   Hold BOOT      - exit back to the app list
 
 Changes apply at once and are saved to disk.
@@ -69,6 +70,15 @@ SYMBOL_ROWS = (
 ROW_TOP = 82
 ROW_STEP = 46
 ROW_H = 38
+BTN_UPDATE = (166, 316, 134, 34)
+UPDATE_REPO = "gxmanr911/appstore"
+UPDATE_BRANCH = "main"
+UPDATE_OS_FILES = ("main.py", "launcher.py", "settings.py", "display.py",
+                   "touch.py", "png.py", "ble_bus.py", "home.css",
+                   "debug_hw.py")
+UPDATE_SKIP = ("config.json", "options.json", "settings.json")
+_update_msg = ""
+_update_ok = True
 
 
 def _row_at(x, y):
@@ -81,6 +91,11 @@ def _row_at(x, y):
     if y >= top + ROW_H:
         return -1
     return row
+
+
+def _in_update_button(x, y):
+    return (BTN_UPDATE[0] <= x < BTN_UPDATE[0] + BTN_UPDATE[2] and
+            BTN_UPDATE[1] <= y < BTN_UPDATE[1] + BTN_UPDATE[3])
 
 
 def _load_json(path, fallback):
@@ -156,8 +171,15 @@ def _draw_value_row(screen, index, label, value, value_color=TEXT):
 
 
 def _draw_footer(screen):
-    screen.center_text("TAP/SWIPE: CHANGE", 372, MUTED, 2)
-    screen.center_text("BOOT: PAGE   HOLD: EXIT", 394, MUTED, 2)
+    screen.rect(BTN_UPDATE[0], BTN_UPDATE[1],
+                BTN_UPDATE[2], BTN_UPDATE[3], ACCENT, 2)
+    screen.center_text("UPDATE", BTN_UPDATE[1] + 10, ACCENT, 2, cx=233)
+    if _update_msg:
+        screen.center_text(_clip(screen, _update_msg, 300), 362,
+                           ACCENT if _update_ok else WARN, 2)
+    else:
+        screen.center_text("TAP/SWIPE: CHANGE", 362, MUTED, 2)
+    screen.center_text("BOOT: PAGE   HOLD: EXIT", 386, MUTED, 2)
 
 
 def draw_display(screen, brightness, rotation, touch_x, touch_y):
@@ -190,7 +212,6 @@ def draw_network(screen, wifi_on, ssid, connected, ip, rssi, password_set=False)
         sig_color = MUTED
     _draw_value_row(screen, 3, "IP", ip_text, TEXT if connected else MUTED)
     _draw_value_row(screen, 4, "SIGNAL", sig_text, sig_color)
-    screen.center_text("TAP SSID/PASSWORD TO EDIT", 320, MUTED, 2)
     _draw_footer(screen)
     screen.show()
 
@@ -212,7 +233,6 @@ def draw_hotspot(screen, ap_on, ap_ssid, ip, clients, password_set=False):
     _draw_value_row(screen, 3, "IP", ip_text, TEXT if ap_on else MUTED)
     _draw_value_row(screen, 4, "CLIENTS", client_text,
                     TEXT if ap_on else MUTED)
-    screen.center_text("TAP SSID/PASSWORD TO EDIT", 320, MUTED, 2)
     _draw_footer(screen)
     screen.show()
 
@@ -698,6 +718,137 @@ def set_bluetooth_name(opts, name):
         pass
 
 
+def _fresh_url(url):
+    try:
+        stamp = str(time.ticks_ms())
+    except Exception:
+        stamp = "1"
+    return url + ("&" if "?" in url else "?") + "cb=" + stamp
+
+
+def _update_owner_repo():
+    """Read the App Store source. Fall back to the default repo."""
+    owner, repo, branch = UPDATE_REPO.split("/")[0], UPDATE_REPO.split("/")[1], UPDATE_BRANCH
+    try:
+        root = _app_dir[: _app_dir.rfind("/")] if "/" in _app_dir else "."
+        with open(root + "/appstore/settings.json", "r") as f:
+            cfg = json.load(f)
+        sources = cfg.get("sources") or []
+        if isinstance(sources, dict):
+            sources = [sources]
+        if sources:
+            src = sources[0]
+            branch = str(src.get("branch") or branch)
+            text = str(src.get("repo") or "")
+            for prefix in ("https://", "http://"):
+                if text.startswith(prefix):
+                    text = text[len(prefix):]
+            if text.startswith("github.com/"):
+                text = text[len("github.com/"):]
+            text = text.split("?")[0].split("#")[0].strip("/")
+            if text.endswith(".git"):
+                text = text[:-4]
+            parts = text.split("/")
+            if len(parts) >= 2 and parts[0] and parts[1]:
+                owner, repo = parts[0], parts[1]
+    except Exception as e:
+        print("[settings] update source fallback:", e)
+    return owner, repo, branch
+
+
+def _list_os_files(owner, repo, ref):
+    """List file names in the OS folder of the repo."""
+    url = "https://api.github.com/repos/%s/%s/contents/OS?ref=%s" % (
+        owner, repo, ref)
+    try:
+        text = hw.http_get(_fresh_url(url), timeout=15, headers={
+            "User-Agent": "esp-OS", "Accept": "application/vnd.github+json"})
+        data = json.loads(text)
+    except Exception as e:
+        print("[settings] OS list failed:", e)
+        return None
+    names = []
+    if isinstance(data, dict) and "name" in data:
+        names.append(str(data["name"]))
+    elif isinstance(data, list):
+        for item in data:
+            if not isinstance(item, dict):
+                continue
+            if item.get("type") not in (None, "file"):
+                continue
+            name = str(item.get("name") or "").strip()
+            if name and "/" not in name and "\\" not in name:
+                names.append(name)
+    if not names:
+        return None
+    return names
+
+
+def update_os_from_github(root_dir):
+    """Pull the newest OS files from OS/ in the App Store repo."""
+    owner, repo, branch = _update_owner_repo()
+    print("[settings] OS update repo:", owner, repo, branch)
+    try:
+        gar = "https://api.github.com/repos/%s/%s/commits/%s" % (
+            owner, repo, branch.replace(" ", "%20"))
+        text = hw.http_get(_fresh_url(gar), timeout=10, headers={
+            "User-Agent": "esp-OS", "Accept": "application/vnd.github+json"})
+        sha = str((json.loads(text) or {}).get("sha", ""))
+    except Exception as e:
+        print("[settings] update sha failed:", e)
+        sha = ""
+    ref = sha if len(sha) >= 7 else branch
+    base = "https://raw.githubusercontent.com/%s/%s/%s/" % (owner, repo, ref)
+    names = _list_os_files(owner, repo, ref)
+    if not names:
+        names = list(UPDATE_OS_FILES)
+    changed = 0
+    checked = 0
+    for name in names:
+        name = str(name or "").strip()
+        if (not name or ".." in name or name.startswith(".") or
+                "/" in name or "\\" in name or name in UPDATE_SKIP):
+            continue
+        checked += 1
+        data_bytes = hw.http_get_bytes(_fresh_url(base + "OS/" + name),
+                                       timeout=20)
+        if data_bytes is None:
+            print("[settings] OS file missing:", name)
+            continue
+        path = root_dir + "/" + name
+        try:
+            with open(path, "rb") as f:
+                old = f.read()
+        except Exception:
+            old = None
+        if old == data_bytes:
+            continue
+        try:
+            tmp = path + ".tmp"
+            with open(tmp, "wb") as f:
+                f.write(data_bytes)
+            try:
+                import os
+                os.rename(tmp, path)
+            except Exception:
+                with open(path, "wb") as f:
+                    f.write(data_bytes)
+                try:
+                    os.remove(tmp)
+                except Exception:
+                    pass
+            changed += 1
+            print("[settings] OS updated:", name)
+        except Exception as e:
+            print("[settings] OS write failed:", name, e)
+            return False, "OS WRITE " + name
+    if checked == 0:
+        return False, "OS: NO FILES"
+    if changed:
+        return True, "OS UPDATED %d FILES - REBOOT" % changed
+    return True, "OS UP TO DATE"
+
+
 def set_hotspot_enabled(opts, enabled):
     try:
         if "hotspot" not in opts or not isinstance(opts["hotspot"], dict):
@@ -873,6 +1024,31 @@ def main():
             return True, "WIFI OK " + (str(ip) if ip else ssid)
         return False, "WIFI FAIL"
 
+    def do_update():
+        global _update_msg, _update_ok
+        nonlocal dirty
+        try:
+            uwifi = hw.WiFi()
+            if not uwifi.is_connected():
+                uwifi.connect()
+        except Exception as e:
+            print("[settings] update wifi error:", e)
+        screen.clear(BG)
+        screen.center_text("OS UPDATE", 180, ACCENT, 3)
+        screen.center_text("CHECKING GITHUB...", 236, MUTED, 2)
+        screen.show()
+        ok, msg = update_os_from_github(_root_dir)
+        _update_ok = ok
+        _update_msg = msg
+        print("[settings] update:", msg)
+        if bt is not None:
+            try:
+                bt.send(("OK " if ok else "ERR ") + msg)
+                bt.set_control("status", msg[:64])
+            except Exception:
+                pass
+        dirty = True
+
     page = 0
     dirty = True
     touch_down = None
@@ -925,7 +1101,10 @@ def main():
                             direction = 1
                     elif abs(max_dx) >= SWIPE_DIST and abs(max_dx) > abs(max_dy):
                         direction = 1 if max_dx > 0 else -1
-                if row >= 0 and direction != 0:
+                if is_tap and _in_update_button(tx, ty):
+                    do_update()
+                    dirty = True
+                elif row >= 0 and direction != 0:
                     if page == 0:
                         if row == 0:
                             brightness += 10 * direction
@@ -1232,6 +1411,9 @@ def main():
                             pass
                         bt.send("OK " + msg)
                         dirty = True
+                        continue
+                    if low in ("update", "settings update", "update settings"):
+                        do_update()
                         continue
                     (brightness, rotation, wifi_on, wifi, bt_on, bt,
                      changed) = handle_ble_command(

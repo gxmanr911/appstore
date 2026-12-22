@@ -1,0 +1,46 @@
+{
+  "display": {
+    "rotation": 180,
+    "rotation_mode": "software",
+    "brightness": 100
+  },
+  "touch": {
+    "enabled": true,
+    "invert_x": false,
+    "invert_y": false,
+    "poll_ms": 20
+  },
+  "theme": {
+    "bg": "#000000",
+    "card": "#040804",
+    "card_pressed": "#0a1a0a",
+    "border": "#1f7a33",
+    "text": "#33ff66",
+    "muted": "#1faa44",
+    "accent": "#00ff66",
+    "accent_soft": "#0b3d1a",
+    "danger": "#ff3355",
+    "shadow": "#000000",
+    "white": "#d9ffe6",
+    "black": "#000000",
+    "card_radius": 10,
+    "icon_size": 1,
+    "title": "ESP-OS // APPS",
+    "hint": "TAP TO RUN",
+    "show_icons": false,
+    "icon_big_endian": true
+  },
+  "layout": {
+    "safe_margin": 58,
+    "carousel_top": 116,
+    "card_width": 374,
+    "card_height": 76,
+    "card_gap": 12,
+    "card_peek": 28,
+    "max_name_chars": 14
+  },
+  "timing": {
+    "splash_ms": 350,
+    "error_min_ms": 700
+  }
+}

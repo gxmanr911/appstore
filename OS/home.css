@@ -1,0 +1,19 @@
+/* Easy UI color changes for esp-OS hacker edition.
+   Change any color here. Values set here override config.json.
+   Format: --name: #rrggbb;
+*/
+
+:root {
+  --bg: #000000;
+  --card: #040804;
+  --card-pressed: #0a1a0a;
+  --border: #1f7a33;
+  --text: #33ff66;
+  --muted: #1faa44;
+  --accent: #00ff66;
+  --accent-soft: #0b3d1a;
+  --danger: #ff3355;
+  --shadow: #000000;
+  --white: #d9ffe6;
+  --black: #000000;
+}
