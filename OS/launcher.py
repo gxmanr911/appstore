@@ -828,7 +828,8 @@ class Launcher:
     def draw_idle(self):
         """Dimmed idle screen: black background with a large clock."""
         p = _palette()
-        display.fill((0, 0, 0))
+        # Pure black RGB565 (0) so all other AMOLED pixels stay off.
+        display.fill(0)
         clock = "--:--"
         date = "NO CLOCK"
         try:
