@@ -5,8 +5,13 @@ the Roku External Control Protocol on port 8060.
 
 Controls:
   Tap a button  - send that key to the Roku
+  Tap SELECT DEVICE - scan the WiFi and pick a Roku from a list
   BOOT short    - find Roku again
   Hold BOOT     - exit back to the app list
+
+If a key fails with HTTP 403, turn on the Roku setting:
+  Settings > System > Advanced system settings >
+  Control by mobile apps > Network access > Enabled (or Permissive)
 
 Set "roku_ip" in settings.json to skip discovery.
 """
@@ -41,21 +46,28 @@ WARN = (255, 80, 110)
 
 # (label, Roku key name, rect x, y, w, h)
 BUTTONS = (
-    ("POWER", "Power", 62, 96, 100, 46),
-    ("HOME", "Home", 170, 96, 100, 46),
-    ("BACK", "Back", 278, 96, 100, 46),
-    ("UP", "Up", 181, 150, 70, 44),
-    ("LEFT", "Left", 101, 198, 70, 44),
-    ("OK", "Select", 181, 198, 70, 44),
-    ("RIGHT", "Right", 261, 198, 70, 44),
-    ("DOWN", "Down", 181, 246, 70, 44),
-    ("PLAY", "Play", 62, 298, 86, 42),
-    ("REV", "Rev", 156, 298, 70, 42),
-    ("FWD", "Fwd", 234, 298, 70, 42),
-    ("MUTE", "VolumeMute", 312, 298, 70, 42),
-    ("VOL-", "VolumeDown", 122, 346, 84, 40),
-    ("VOL+", "VolumeUp", 212, 346, 84, 40),
+    ("POWER", "Power", 62, 110, 100, 44),
+    ("HOME", "Home", 170, 110, 100, 44),
+    ("BACK", "Back", 278, 110, 100, 44),
+    ("UP", "Up", 181, 160, 70, 40),
+    ("LEFT", "Left", 101, 204, 70, 40),
+    ("OK", "Select", 181, 204, 70, 40),
+    ("RIGHT", "Right", 261, 204, 70, 40),
+    ("DOWN", "Down", 181, 248, 70, 40),
+    ("PLAY", "Play", 62, 294, 86, 38),
+    ("REV", "Rev", 156, 294, 70, 38),
+    ("FWD", "Fwd", 234, 294, 70, 38),
+    ("MUTE", "VolumeMute", 312, 294, 70, 38),
+    ("VOL-", "VolumeDown", 122, 336, 84, 36),
+    ("VOL+", "VolumeUp", 212, 336, 84, 36),
 )
+
+BTN_SELECT = (128, 72, 210, 28)
+BTN_RESCAN = (153, 390, 160, 30)
+DEVICE_Y0 = 88
+DEVICE_STEP = 44
+DEVICE_H = 36
+DEVICE_MAX = 6
 
 
 def _clip(screen, text, max_width):
@@ -106,15 +118,16 @@ def parse_location_ip(text):
     return None
 
 
-def discover_roku(timeout_ms=1500):
-    """Find a Roku by SSDP. Returns (ip, error)."""
+def discover_rokus(timeout_ms=1500):
+    """Find Roku devices by SSDP. Returns (list of IPs, error)."""
     if socket is None:
-        return None, "NO SOCKET"
+        return [], "NO SOCKET"
     sock = None
+    found = []
     try:
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         sock.settimeout(0.35)
-        targets = ("urn:lcd:device:roku:ecp", "ssdp:all")
+        targets = ("roku:ecp", "urn:lcd:device:roku:ecp", "ssdp:all")
         for st in targets:
             msg = ("M-SEARCH * HTTP/1.1\r\n"
                    "HOST: 239.255.255.250:1900\r\n"
@@ -141,18 +154,29 @@ def discover_roku(timeout_ms=1500):
                     ip = str(addr[0])
                 except Exception:
                     pass
-            if ip:
-                return ip, None
-        return None, "NO ROKU FOUND"
+            if ip and ip not in found:
+                found.append(ip)
+                print("[roku] found:", ip)
+        if not found:
+            return [], "NO ROKU FOUND"
+        return found, None
     except Exception as e:
         print("[roku] discovery failed:", e)
-        return None, "DISCOVERY FAILED"
+        return [], "DISCOVERY FAILED"
     finally:
         try:
             if sock is not None:
                 sock.close()
         except Exception:
             pass
+
+
+def discover_roku(timeout_ms=1500):
+    """Find one Roku by SSDP. Returns (ip, error)."""
+    ips, err = discover_rokus(timeout_ms)
+    if ips:
+        return ips[0], None
+    return None, err
 
 
 def send_key(ip, key, port=8060, timeout=3):
@@ -184,6 +208,14 @@ def send_key(ip, key, port=8060, timeout=3):
         head = resp.split(b"\r\n", 1)[0]
         if head.startswith(b"HTTP/1.") and b" 200 " not in head and not head.endswith(b" 200"):
             print("[roku] reply:", head)
+            if b" 403 " in head:
+                print("[roku] BLOCKED: on the Roku open Settings > System >"
+                      " Advanced system settings > Control by mobile apps >"
+                      " Network access, then choose Enabled or Permissive")
+                return False, "ROKU ACCESS OFF"
+            if b" 401 " in head:
+                print("[roku] UNAUTHORIZED: enable Control by mobile apps")
+                return False, "ROKU ACCESS OFF"
             return False, "KEY FAILED"
         return True, None
     except Exception as e:
@@ -199,19 +231,56 @@ def send_key(ip, key, port=8060, timeout=3):
 
 def draw_remote(screen, ip, message, warn=False, keys_sent=0):
     screen.clear(BG)
-    screen.center_text("ROKU", 16, ACCENT, 3)
+    screen.center_text("ROKU", 10, ACCENT, 3)
     if ip:
-        screen.center_text("ROKU " + str(ip), 44, MUTED, 2)
+        screen.center_text("ROKU " + str(ip), 36, MUTED, 2)
     else:
-        screen.center_text("NO DEVICE", 44, WARN, 2)
+        screen.center_text("NO DEVICE", 36, WARN, 2)
     if message:
-        screen.center_text(_clip(screen, message, 320), 66,
+        screen.center_text(_clip(screen, message, 330), 56,
                            WARN if warn else MUTED, 2)
+    screen.rect(BTN_SELECT[0], BTN_SELECT[1],
+                BTN_SELECT[2], BTN_SELECT[3], ACCENT, 2)
+    screen.center_text("SELECT DEVICE", BTN_SELECT[1] + 7, ACCENT, 2, cx=233)
     for label, _key, x, y, w, h in BUTTONS:
         screen.rect(x, y, w, h, LINE, 2)
-        screen.center_text(label, y + 14, TEXT, 2, cx=x + w // 2)
-    screen.center_text("KEYS SENT %d" % int(keys_sent), 388, MUTED, 2)
-    screen.center_text("BOOT: FIND  HOLD: EXIT", 408, MUTED, 2)
+        screen.center_text(label, y + (h - 14) // 2, TEXT, 2, cx=x + w // 2)
+    screen.center_text("KEYS SENT %d" % int(keys_sent), 384, MUTED, 2)
+    screen.center_text("BOOT: FIND  HOLD: EXIT", 406, MUTED, 2)
+    screen.show()
+
+
+def _device_at(x, y, count):
+    if not (128 <= x < 338 and DEVICE_Y0 <= y < DEVICE_Y0 + DEVICE_MAX * DEVICE_STEP):
+        return None
+    row = (y - DEVICE_Y0) // DEVICE_STEP
+    if row < 0 or row >= count:
+        return None
+    top = DEVICE_Y0 + row * DEVICE_STEP
+    if y >= top + DEVICE_H:
+        return None
+    return row
+
+
+def draw_devices(screen, ip, devices, message, warn=False):
+    screen.clear(BG)
+    screen.center_text("SELECT DEVICE", 22, ACCENT, 3)
+    if message:
+        screen.center_text(_clip(screen, message, 340), 56,
+                           WARN if warn else MUTED, 2)
+    if not devices:
+        screen.center_text("NO ROKU FOUND", 190, MUTED, 2)
+    for i, addr in enumerate(devices[:DEVICE_MAX]):
+        y = DEVICE_Y0 + i * DEVICE_STEP
+        border = ACCENT if str(addr) == str(ip) else LINE
+        screen.rect(128, y, 210, DEVICE_H, border, 2)
+        mark = "* " if str(addr) == str(ip) else ""
+        screen.center_text(_clip(screen, mark + str(addr), 190),
+                           y + (DEVICE_H - 14) // 2, TEXT, 2, cx=233)
+    screen.rect(BTN_RESCAN[0], BTN_RESCAN[1],
+                BTN_RESCAN[2], BTN_RESCAN[3], ACCENT, 2)
+    screen.center_text("RESCAN", BTN_RESCAN[1] + 8, ACCENT, 2, cx=233)
+    screen.center_text("TAP: PICK  HOLD: EXIT", 432, MUTED, 2)
     screen.show()
 
 
@@ -234,6 +303,8 @@ def main():
     message = ""
     warn = False
     keys_sent = 0
+    devices = []
+    view = "remote"
     dirty = True
 
     wifi = None
@@ -242,34 +313,54 @@ def main():
     except Exception:
         wifi = None
 
-    def find_device():
-        nonlocal ip, message, warn
-        draw_remote(screen, "", "FINDING ROKU...", False, keys_sent)
+    def ensure_link():
         if wifi is not None:
             try:
                 if not wifi.is_connected():
                     wifi.connect()
             except Exception as e:
                 print("[roku] wifi error:", e)
+
+    def save_ip(value):
+        settings["roku_ip"] = value
+        try:
+            hw.save_settings(settings)
+        except Exception:
+            pass
+
+    def scan_devices():
+        nonlocal devices, message, warn, view
+        view = "devices"
+        draw_devices(screen, ip, devices, "FINDING ROKU...", False)
+        ensure_link()
+        devices, err = discover_rokus(timeout_ms)
+        if devices:
+            message = "%d FOUND" % len(devices)
+            warn = False
+        else:
+            message = err or "NO ROKU FOUND"
+            warn = True
+
+    def find_device():
+        nonlocal ip, message, warn, view
+        draw_remote(screen, "", "FINDING ROKU...", False, keys_sent)
+        ensure_link()
         found, err = discover_roku(timeout_ms)
         if found:
             ip = found
             message = "FOUND ROKU"
             warn = False
-            settings["roku_ip"] = ip
-            try:
-                hw.save_settings(settings)
-            except Exception:
-                pass
+            save_ip(ip)
         else:
             ip = ""
             message = err or "NO ROKU FOUND"
             warn = True
+        view = "remote"
 
     if ip:
         message = "READY"
     else:
-        find_device()
+        scan_devices()
 
     touching = False
     touch_down = None
@@ -294,20 +385,43 @@ def main():
                     max_d2 = d2
         elif touching and time.ticks_diff(now, last_seen) >= 90:
             if max_d2 <= 20 * 20:
-                key = _button_at(touch_down[0], touch_down[1])
-                if key is not None:
-                    if not ip:
-                        find_device()
-                    if ip:
-                        ok, err = send_key(ip, key, port)
-                        if ok:
-                            keys_sent += 1
-                            message = "SENT " + key
+                tx = touch_down[0]
+                ty = touch_down[1]
+                if view == "devices":
+                    if _in_rect(BTN_RESCAN, tx, ty):
+                        scan_devices()
+                        dirty = True
+                    else:
+                        row = _device_at(tx, ty, len(devices))
+                        if row is not None:
+                            ip = str(devices[row])
+                            save_ip(ip)
+                            message = "SELECTED " + ip
                             warn = False
-                        else:
-                            message = err or "SEND FAILED"
-                            warn = True
-                    dirty = True
+                            view = "remote"
+                            dirty = True
+                else:
+                    if _in_rect(BTN_SELECT, tx, ty):
+                        scan_devices()
+                        dirty = True
+                    else:
+                        key = _button_at(tx, ty)
+                        if key is not None:
+                            if not ip:
+                                scan_devices()
+                            if ip:
+                                message = "SENDING..."
+                                draw_remote(screen, ip, message, False,
+                                            keys_sent)
+                                ok, err = send_key(ip, key, port)
+                                if ok:
+                                    keys_sent += 1
+                                    message = "SENT " + key
+                                    warn = False
+                                else:
+                                    message = err or "SEND FAILED"
+                                    warn = True
+                            dirty = True
             touching = False
             touch_down = None
             max_d2 = 0
@@ -323,11 +437,17 @@ def main():
                 held = time.ticks_diff(now, boot_down)
                 boot_down = None
                 if held >= 40:
-                    find_device()
+                    if view == "devices":
+                        scan_devices()
+                    else:
+                        find_device()
                     dirty = True
 
         if dirty:
-            draw_remote(screen, ip, message, warn, keys_sent)
+            if view == "devices":
+                draw_devices(screen, ip, devices, message, warn)
+            else:
+                draw_remote(screen, ip, message, warn, keys_sent)
             dirty = False
 
         time.sleep_ms(20)
