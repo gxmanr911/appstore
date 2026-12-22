@@ -98,19 +98,74 @@ def _fmt_sw(ms):
 
 
 class Beeps:
-    """Small speaker helper. Opens the speaker only when needed."""
+    """Small speaker helper. Opens the speaker at start, like Radio."""
 
     def __init__(self):
         self.spk = None
+        self._table = None
+        self.open()
+
+    def open(self):
+        for _try in range(2):
+            try:
+                spk = hw.Speaker(volume=85)
+                if getattr(spk, "ready_flag", True):
+                    self.spk = spk
+                    try:
+                        spk.volume(85)
+                    except Exception:
+                        pass
+                    print("[time_tools] speaker ready")
+                    return True
+                try:
+                    spk.close()
+                except Exception:
+                    pass
+            except Exception as e:
+                print("[time_tools] speaker try failed:", e)
+            time.sleep_ms(150)
+        self.spk = None
+        print("[time_tools] speaker NOT ready")
+        return False
+
+    def _pcm(self, freq, ms):
+        """Make 16 kHz mono 16-bit PCM for a sine tone (fast table look-up)."""
+        try:
+            import math
+        except Exception:
+            return None
+        if self._table is None:
+            tab = []
+            for i in range(64):
+                tab.append(int(11000.0 * math.sin(
+                    6.283185307179586 * i / 64.0)))
+            self._table = tab
+        tab = self._table
+        rate = 16000
+        total = int(rate * int(ms) // 1000)
+        if total <= 0:
+            return b""
+        buf = bytearray(total * 2)
+        step = freq * 64.0 / rate
+        idx = 0.0
+        for i in range(total):
+            v = tab[int(idx) & 63]
+            buf[i * 2] = v & 0xFF
+            buf[i * 2 + 1] = (v >> 8) & 0xFF
+            idx += step
+        return buf
 
     def tone(self, freq=880, ms=200):
-        if self.spk is None:
-            try:
-                self.spk = hw.Speaker(volume=80)
-            except Exception as e:
-                print("[time_tools] speaker failed:", e)
-                self.spk = None
+        if self.spk is None or not getattr(self.spk, "ready_flag", True):
+            self.open()
         if self.spk is not None:
+            pcm = self._pcm(freq, ms)
+            if pcm is not None:
+                try:
+                    self.spk.write(pcm)
+                    return True
+                except Exception as e:
+                    print("[time_tools] pcm write failed:", e)
             try:
                 self.spk.tone(freq, ms)
                 return True
@@ -179,6 +234,20 @@ def draw_alarm(screen, tab, alarms, index, now_text, message):
     screen.center_text("ON" if on else "OFF", A_TOGGLE[1] + 15, border, 2,
                        cx=233)
     screen.center_text("BOOT: PAGE  HOLD: EXIT", 418, MUTED, 1)
+    screen.show()
+
+
+def update_timer_time(screen, left_ms):
+    """Redraw only the big timer digits while counting down."""
+    screen.fill_rect(63, 90, 340, 44, BG)
+    screen.center_text(_fmt_mmss(left_ms), 96, ACCENT, 5, cx=233)
+    screen.show()
+
+
+def update_sw_time(screen, sw_ms):
+    """Redraw only the big stopwatch digits while running."""
+    screen.fill_rect(63, 92, 340, 44, BG)
+    screen.center_text(_fmt_sw(sw_ms), 104, ACCENT, 4, cx=233)
     screen.show()
 
 
@@ -315,13 +384,6 @@ def main():
             print("[time_tools] timer done")
             beeps.pattern(3)
 
-        # Stopwatch display update.
-        if tab == 2 and sw_running and time.ticks_diff(now, last_tick_draw) >= 50:
-            last_tick_draw = now
-            dirty = True
-        if tab == 0 and timer_running and time.ticks_diff(now, last_tick_draw) >= 250:
-            last_tick_draw = now
-            dirty = True
 
         # Alarm check once per second.
         clock = _clock_now(time_helper)
@@ -536,6 +598,16 @@ def main():
                 draw_sw(screen, tab, current_sw_ms(), sw_running,
                         laps, message)
             dirty = False
+            last_tick_draw = now
+        elif tab == 2 and sw_running:
+            # Only refresh the digits area. No full screen redraw.
+            if time.ticks_diff(now, last_tick_draw) >= 80:
+                last_tick_draw = now
+                update_sw_time(screen, current_sw_ms())
+        elif tab == 0 and timer_running:
+            if time.ticks_diff(now, last_tick_draw) >= 500:
+                last_tick_draw = now
+                update_timer_time(screen, current_timer_left())
 
         time.sleep_ms(20)
 
