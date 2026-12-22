@@ -27,6 +27,7 @@ LINE = (0, 70, 30)
 WARN = (255, 80, 110)
 
 RATE = 16000
+BYTES_PER_SEC = RATE * 4
 MAX_MS = 10000
 SLOTS = 3
 
@@ -34,6 +35,13 @@ BTN_SLOT = (133, 128, 200, 40)
 BTN_RECORD = (64, 190, 162, 56)
 BTN_PLAY = (240, 190, 162, 56)
 BTN_DELETE = (153, 268, 160, 44)
+
+STATUS_Y = 326
+BAR_X = 113
+BAR_Y = 360
+BAR_W = 240
+BAR_H = 14
+
 
 def _slot_path(slot):
     return _app_dir + "/clip%d.pcm" % (int(slot) + 1)
@@ -44,14 +52,19 @@ def _in_rect(rect, x, y):
             rect[1] <= y < rect[1] + rect[3])
 
 
-def _clip_info(slot):
+def _clip_size(slot):
     try:
-        size = len(open(_slot_path(slot), "rb").read())
-        if size <= 0:
-            return None
-        return size / 64000.0
+        import os
+        return os.stat(_slot_path(slot))[6]
     except Exception:
+        return 0
+
+
+def _clip_secs(slot):
+    size = _clip_size(slot)
+    if size <= 0:
         return None
+    return size / float(BYTES_PER_SEC)
 
 
 def _fmt_secs(secs):
@@ -60,15 +73,19 @@ def _fmt_secs(secs):
     return "%.1fs" % secs
 
 
-def draw(screen, slot, mode, secs, level, message, warn=False):
+def draw_base(screen, slot, mode, message, warn):
+    """Draw the parts of the screen that only change with the mode."""
     screen.clear(BG)
     screen.center_text("RECORDER", 42, ACCENT, 3)
     if mode == "rec":
         screen.center_text("RECORDING", 100, WARN, 2)
     elif mode == "play":
         screen.center_text("PLAYING", 100, ACCENT, 2)
+    elif message:
+        screen.center_text(message, 100, WARN if warn else MUTED, 2)
     else:
-        screen.center_text("CLIP: " + _fmt_secs(secs), 100, MUTED, 2)
+        screen.center_text("CLIP: " + _fmt_secs(_clip_secs(slot)),
+                           100, MUTED, 2)
 
     screen.rect(BTN_SLOT[0], BTN_SLOT[1],
                 BTN_SLOT[2], BTN_SLOT[3], LINE, 2)
@@ -92,18 +109,36 @@ def draw(screen, slot, mode, secs, level, message, warn=False):
                 BTN_DELETE[2], BTN_DELETE[3], LINE, 2)
     screen.center_text("DELETE", BTN_DELETE[1] + 13, TEXT, 2, cx=233)
 
-    if mode == "rec":
-        screen.center_text("%.1fs / %ds" % (secs, MAX_MS // 1000),
-                           332, MUTED, 2)
-        bar_x, bar_y, bar_w, bar_h = 113, 358, 240, 14
-        screen.rect(bar_x, bar_y, bar_w, bar_h, LINE, 2)
-        fill = int(bar_w * min(secs * 1000.0 / MAX_MS, 1.0))
-        if fill > 4:
-            screen.fill_rect(bar_x + 2, bar_y + 2, fill - 4, bar_h - 4,
-                             WARN if level > 8000 else ACCENT)
-    elif message:
-        screen.center_text(message, 332, WARN if warn else MUTED, 2, cx=233)
     screen.center_text("BOOT: STOP  HOLD: EXIT", 400, MUTED, 2)
+    screen.show()
+
+
+def draw_status(screen, mode, secs, total, level):
+    """Update only the small time/progress area during record or play."""
+    screen.fill_rect(73, STATUS_Y - 6, 320, 50, BG)
+    if mode == "rec":
+        text = "%.1fs / %ds" % (secs, MAX_MS // 1000)
+        ratio = secs * 1000.0 / MAX_MS
+        bar_color = WARN if level > 8000 else ACCENT
+    elif mode == "play":
+        total = total or 0.0
+        text = "%.1fs / %.1fs" % (secs, total)
+        ratio = (secs / total) if total > 0 else 0.0
+        bar_color = ACCENT
+    else:
+        screen.fill_rect(BAR_X, BAR_Y, BAR_W, BAR_H, BG)
+        screen.show()
+        return
+    if ratio < 0:
+        ratio = 0.0
+    if ratio > 1:
+        ratio = 1.0
+    screen.center_text(text, STATUS_Y, MUTED, 2, cx=233)
+    screen.rect(BAR_X, BAR_Y, BAR_W, BAR_H, LINE, 2)
+    fill = int(BAR_W * ratio)
+    if fill > 6:
+        screen.fill_rect(BAR_X + 2, BAR_Y + 2, fill - 4, BAR_H - 4,
+                         bar_color)
     screen.show()
 
 
@@ -123,10 +158,11 @@ def main():
     file_obj = None
     rec_start = 0
     rec_size = 0
+    rec_buf = bytearray()
     play_start = 0
     play_size = 0
     last_level = 0
-    last_draw = 0
+    last_status_draw = 0
 
     def close_mic():
         nonlocal mic
@@ -136,6 +172,7 @@ def main():
             except Exception:
                 pass
             mic = None
+            time.sleep_ms(80)
 
     def close_speaker():
         nonlocal speaker
@@ -145,15 +182,19 @@ def main():
             except Exception:
                 pass
             speaker = None
+            time.sleep_ms(50)
 
     def stop_recording(message_text="SAVED"):
-        nonlocal mode, file_obj, message, warn
+        nonlocal mode, file_obj, message, warn, rec_buf
         if file_obj is not None:
             try:
+                if rec_buf:
+                    file_obj.write(rec_buf)
                 file_obj.close()
-            except Exception:
-                pass
+            except Exception as e:
+                print("[recorder] close failed:", e)
             file_obj = None
+        rec_buf = bytearray()
         close_mic()
         mode = "idle"
         message = message_text
@@ -175,7 +216,9 @@ def main():
 
     def start_recording():
         nonlocal mode, file_obj, mic, rec_start, rec_size, message, warn
+        nonlocal rec_buf
         close_speaker()
+        time.sleep_ms(100)
         try:
             mic = hw.Mic()
         except Exception as e:
@@ -196,24 +239,37 @@ def main():
         mode = "rec"
         rec_start = time.ticks_ms()
         rec_size = 0
+        rec_buf = bytearray()
         message = ""
         warn = False
         print("[recorder] recording slot", slot + 1)
 
+    def open_speaker():
+        for attempt in range(2):
+            try:
+                spk = hw.Speaker(volume=85)
+                if getattr(spk, "ready_flag", False):
+                    return spk
+                try:
+                    spk.close()
+                except Exception:
+                    pass
+            except Exception as e:
+                print("[recorder] speaker try %d failed:" % attempt, e)
+            time.sleep_ms(150)
+        return None
+
     def start_playback():
         nonlocal mode, file_obj, speaker, play_start, play_size, message, warn
-        secs = _clip_info(slot)
-        if secs is None:
+        size = _clip_size(slot)
+        if size <= 0:
             message = "NO CLIP"
             warn = True
             return
         close_mic()
-        try:
-            speaker = hw.Speaker(volume=85)
-        except Exception as e:
-            print("[recorder] speaker failed:", e)
-            speaker = None
-        if speaker is None or not getattr(speaker, "ready_flag", True):
+        time.sleep_ms(80)
+        speaker = open_speaker()
+        if speaker is None:
             message = "NO SPEAKER"
             warn = True
             return
@@ -227,13 +283,10 @@ def main():
             return
         mode = "play"
         play_start = time.ticks_ms()
-        try:
-            play_size = len(open(_slot_path(slot), "rb").read())
-        except Exception:
-            play_size = 0
+        play_size = size
         message = ""
         warn = False
-        print("[recorder] playing slot", slot + 1)
+        print("[recorder] playing slot", slot + 1, size, "bytes")
 
     def delete_clip():
         nonlocal message, warn
@@ -245,14 +298,14 @@ def main():
         message = "DELETED"
         warn = False
 
-    def convert_chunk(stereo_bytes):
+    def convert_chunk(stereo):
         """Take the left channel from stereo PCM and return mono PCM."""
-        n = len(stereo_bytes)
+        n = len(stereo)
         out = bytearray(n // 2)
         j = 0
         for i in range(0, n - 3, 4):
-            out[j] = stereo_bytes[i]
-            out[j + 1] = stereo_bytes[i + 1]
+            out[j] = stereo[i]
+            out[j + 1] = stereo[i + 1]
             j += 2
         return out[:j]
 
@@ -264,58 +317,78 @@ def main():
 
     while True:
         now = time.ticks_ms()
-        secs = 0.0
-        level = 0
         busy = (mode != "idle")
+        secs = 0.0
+        total = 0.0
 
         # Audio work first so the loop stays smooth while recording/playing.
-        if mode == "rec":
-            if file_obj is not None and mic is not None:
+        if mode == "rec" and file_obj is not None and mic is not None:
+            try:
                 data = mic.read(256)
-                if data:
-                    peak = 0
-                    n = len(data) - (len(data) % 2)
-                    for i in range(0, n, 8):
-                        v = data[i] | (data[i + 1] << 8)
-                        if v >= 32768:
-                            v -= 65536
-                        if v < 0:
-                            v = -v
-                        if v > peak:
-                            peak = v
-                    last_level = peak
-                    level = peak
+            except Exception as e:
+                print("[recorder] mic read failed:", e)
+                data = b""
+                stop_recording("READ FAILED")
+                warn = True
+                dirty = True
+            if mode == "rec" and data:
+                peak = 0
+                n = len(data) - (len(data) % 2)
+                for i in range(0, n, 8):
+                    v = data[i] | (data[i + 1] << 8)
+                    if v >= 32768:
+                        v -= 65536
+                    if v < 0:
+                        v = -v
+                    if v > peak:
+                        peak = v
+                last_level = peak
+                rec_buf.extend(data)
+                rec_size += len(data)
+                if len(rec_buf) >= 8192:
                     try:
-                        file_obj.write(data)
-                        rec_size += len(data)
+                        file_obj.write(rec_buf)
+                        rec_buf = bytearray()
                     except Exception as e:
                         print("[recorder] write failed:", e)
                         stop_recording("WRITE FAILED")
                         warn = True
-            secs = time.ticks_diff(now, rec_start) / 1000.0
-            if secs * 1000.0 >= MAX_MS:
-                stop_recording("SAVED")
-                secs = MAX_MS / 1000.0
-        elif mode == "play":
-            if file_obj is not None and speaker is not None:
-                chunk = b""
-                try:
-                    chunk = file_obj.read(4096)
-                except Exception as e:
-                    print("[recorder] read failed:", e)
-                    stop_playback("READ FAILED")
-                    warn = True
-                if mode == "play":
-                    if not chunk:
-                        stop_playback("DONE")
-                    else:
+                        dirty = True
+            if mode == "rec":
+                secs = time.ticks_diff(now, rec_start) / 1000.0
+                if secs * 1000.0 >= MAX_MS:
+                    stop_recording("SAVED")
+                    secs = MAX_MS / 1000.0
+                    dirty = True
+        elif mode == "play" and file_obj is not None and speaker is not None:
+            chunk = b""
+            try:
+                chunk = file_obj.read(4096)
+            except Exception as e:
+                print("[recorder] read failed:", e)
+                stop_playback("READ FAILED")
+                warn = True
+                dirty = True
+            if mode == "play":
+                if not chunk:
+                    stop_playback("DONE")
+                    dirty = True
+                else:
+                    try:
                         mono = convert_chunk(chunk)
                         if mono:
                             speaker.write(mono)
-            secs = time.ticks_diff(now, play_start) / 1000.0
-            total = (play_size / 64000.0) if play_size else 0.0
-            if total and secs >= total:
-                stop_playback("DONE")
+                    except Exception as e:
+                        print("[recorder] play failed:", e)
+                        stop_playback("PLAY FAILED")
+                        warn = True
+                        dirty = True
+            if mode == "play":
+                secs = time.ticks_diff(now, play_start) / 1000.0
+                total = play_size / float(BYTES_PER_SEC)
+                if total > 0 and secs >= total:
+                    stop_playback("DONE")
+                    dirty = True
 
         # Touch.
         p = touch.read()
@@ -385,12 +458,21 @@ def main():
                     stop_playback("STOPPED")
                     dirty = True
 
-        if dirty or (busy and time.ticks_diff(now, last_draw) >= 150):
-            last_draw = now
-            if mode == "idle":
-                secs = _clip_info(slot)
-            draw(screen, slot, mode, secs, last_level, message, warn)
+        if dirty:
+            draw_base(screen, slot, mode, message, warn)
+            if mode != "idle":
+                draw_status(screen, mode, 0.0, play_size / float(BYTES_PER_SEC),
+                            last_level)
+                last_status_draw = now
             dirty = False
+        elif busy and time.ticks_diff(now, last_status_draw) >= 400:
+            last_status_draw = now
+            if mode == "rec":
+                secs = time.ticks_diff(now, rec_start) / 1000.0
+            elif mode == "play":
+                secs = time.ticks_diff(now, play_start) / 1000.0
+            draw_status(screen, mode, secs,
+                        play_size / float(BYTES_PER_SEC), last_level)
 
         time.sleep_ms(20 if busy else 30)
 
