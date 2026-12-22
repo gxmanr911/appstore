@@ -14,7 +14,9 @@ Edit settings.json in this folder to add stations:
 Supported streams: 8-bit or 16-bit PCM WAV, mono or stereo, any sample rate
 (resampled to 16 kHz mono). Raw PCM streams need Content-Type audio/pcm or
 audio/L16 and must be 16 kHz mono 16-bit.
-MP3, AAC, OGG, Opus and FLAC streams cannot be decoded by this app.
+MP3 streams work when the firmware has the native mp3dec module. AAC streams
+work when the firmware has a compatible native aacdec module. OGG, Opus and
+FLAC streams are not supported.
 
 Controls:
   Tap a station row  - play or stop that station
@@ -49,6 +51,16 @@ try:
     from array import array
 except Exception:
     array = None
+
+try:
+    import mp3dec as _mp3dec_mod
+except Exception:
+    _mp3dec_mod = None
+
+try:
+    import aacdec as _aacdec_mod
+except Exception:
+    _aacdec_mod = None
 
 BG = (0, 0, 0)
 TEXT = (51, 255, 102)
@@ -142,6 +154,84 @@ def _close_sock(sock):
             pass
 
 
+class _ChunkedSock:
+    def __init__(self, sock, raw=b""):
+        self.sock = sock
+        self.raw = bytes(raw)
+        self.left = 0
+        self.skip_crlf = False
+        self.done = False
+
+    def settimeout(self, timeout):
+        self.sock.settimeout(timeout)
+
+    def close(self):
+        self.sock.close()
+
+    def recv(self, n):
+        out = bytearray()
+        while len(out) < n and not self.done:
+            if self.left > 0:
+                if self.raw:
+                    take = min(self.left, len(self.raw), n - len(out))
+                    out.extend(self.raw[:take])
+                    self.raw = self.raw[take:]
+                    self.left -= take
+                    if self.left == 0:
+                        self.skip_crlf = True
+                    continue
+                if out:
+                    break
+                chunk = self.sock.recv(1024)
+                if not chunk:
+                    self.done = True
+                    break
+                self.raw = chunk
+                continue
+            if self.skip_crlf:
+                if len(self.raw) < 2:
+                    if out:
+                        break
+                    chunk = self.sock.recv(1024)
+                    if not chunk:
+                        self.done = True
+                        break
+                    self.raw += chunk
+                    continue
+                self.raw = self.raw[2:]
+                self.skip_crlf = False
+                continue
+            idx = self.raw.find(b"\r\n")
+            if idx < 0:
+                if out:
+                    break
+                chunk = self.sock.recv(1024)
+                if not chunk:
+                    self.done = True
+                    break
+                self.raw += chunk
+                continue
+            line = self.raw[:idx].split(b";")[0].strip()
+            self.raw = self.raw[idx + 2:]
+            try:
+                size = int(line, 16)
+            except Exception:
+                size = 0
+            if size <= 0:
+                self.done = True
+                break
+            self.left = size
+        if not out and self.done:
+            return b""
+        return bytes(out)
+
+
+def _looks_mp3(data):
+    if data[:3] == b"ID3":
+        return True
+    return len(data) >= 2 and data[0] == 0xFF and (data[1] & 0xE0) == 0xE0
+
+
 def _wrap_tls(sock, host):
     if hasattr(ssl, "wrap_socket"):
         try:
@@ -208,7 +298,9 @@ def _open_stream(url):
         lines = head.split(b"\r\n")
         if lines:
             parts = lines[0].split()
-            if len(parts) >= 2:
+            if len(parts) >= 1 and parts[0].upper().startswith(b"ICY"):
+                status = 200
+            elif len(parts) >= 2:
                 try:
                     status = int(parts[1])
                 except Exception:
@@ -224,10 +316,16 @@ def _open_stream(url):
             _close_sock(sock)
             return None, None, "HTTP %d" % status
         ctype = (_header_value(head, "content-type") or "").lower()
+        te = (_header_value(head, "transfer-encoding") or "").lower()
+        chunked = "chunked" in te
+        if chunked:
+            sock = _ChunkedSock(sock, body)
+            body = b""
         info = {
             "content_type": ctype,
             "body": body,
             "url": current,
+            "chunked": chunked,
         }
         return sock, info, None
     return None, None, "TOO MANY REDIRECTS"
@@ -350,6 +448,90 @@ def _convert_chunk(data, state):
     return out
 
 
+def _make_decoder(kind):
+    mod = _mp3dec_mod if kind == "mp3" else _aacdec_mod
+    label = "MP3" if kind == "mp3" else "AAC"
+    if mod is None or not hasattr(mod, "Decoder"):
+        return None, None, "NO " + label + " DECODER"
+    try:
+        dec = mod.Decoder()
+    except Exception as e:
+        print("[radio] decoder create failed:", e)
+        return None, None, label + " DECODER ERROR"
+    if hasattr(dec, "decode_into"):
+        return dec, "decode_into", None
+    if hasattr(dec, "feed"):
+        return dec, "feed", None
+    try:
+        dec.close()
+    except Exception:
+        pass
+    return None, None, label + " DECODER ERROR"
+
+
+def _decode_encoded(conn, data):
+    dec = conn["decoder"]
+    api = conn["api"]
+    out = conn["outbuf"]
+    pcm_parts = bytearray()
+    if api == "decode_into":
+        chunk = bytes(data)
+        while True:
+            try:
+                n = dec.decode_into(chunk, out, 0)
+            except Exception as e:
+                print("[radio] decode failed:", e)
+                return None, "DECODER ERROR"
+            chunk = b""
+            if not n:
+                break
+            pcm_parts.extend(out[:n])
+            if conn["state"] is None:
+                try:
+                    info = dec.info()
+                    rate = int(info[0])
+                    channels = int(info[1])
+                except Exception:
+                    rate = 0
+                    channels = 0
+                if rate and channels:
+                    conn["state"] = _new_audio_state(
+                        {"channels": channels, "rate": rate, "bits": 16})
+    else:
+        buf = conn.get("pending_in", b"") + bytes(data)
+        while True:
+            try:
+                res = dec.feed(buf, out, 0)
+            except TypeError:
+                try:
+                    res = dec.feed(buf, out)
+                except Exception as e:
+                    print("[radio] decode failed:", e)
+                    return None, "DECODER ERROR"
+            except Exception as e:
+                print("[radio] decode failed:", e)
+                return None, "DECODER ERROR"
+            try:
+                consumed = int(res[0])
+                pcm_len = int(res[1])
+                rate = int(res[3])
+            except Exception:
+                return None, "DECODER ERROR"
+            if consumed > 0:
+                buf = buf[consumed:]
+            if pcm_len > 0:
+                pcm_parts.extend(out[:pcm_len])
+                if conn["state"] is None and rate:
+                    conn["state"] = _new_audio_state(
+                        {"channels": 2, "rate": rate, "bits": 16})
+            if consumed <= 0 and pcm_len <= 0:
+                break
+        conn["pending_in"] = buf
+    if not pcm_parts or conn["state"] is None:
+        return None, None
+    return _convert_chunk(pcm_parts, conn["state"]), None
+
+
 def _ensure_wifi():
     try:
         wifi = hw.WiFi()
@@ -369,25 +551,53 @@ def open_playback(station, speaker):
     if err is not None:
         return None, err
     ctype = info.get("content_type", "")
-    for codec in ("mpeg", "mp3", "aac", "ogg", "opus", "flac", "m3u"):
-        if codec in ctype:
-            _close_sock(sock)
-            return None, "MP3/AAC NOT SUPPORTED"
     url_path = _parse_url(info.get("url", station.get("url", "")))[3]
     low_path = url_path.lower().split("?")[0]
+    body = info.get("body", b"")
     if (low_path.endswith(".m3u") or low_path.endswith(".m3u8") or
             low_path.endswith(".pls")):
         _close_sock(sock)
         return None, "USE DIRECT STREAM URL"
+    for codec in ("ogg", "opus", "flac"):
+        if codec in ctype or low_path.endswith("." + codec):
+            _close_sock(sock)
+            return None, codec.upper() + " NOT SUPPORTED"
+    kind = None
+    if "mpeg" in ctype or "mp3" in ctype or low_path.endswith(".mp3"):
+        kind = "mp3"
+    elif "aac" in ctype or low_path.endswith(".aac"):
+        kind = "aac"
+    elif ctype in ("", "application/octet-stream") and _looks_mp3(body):
+        kind = "mp3"
+    if kind is not None:
+        dec, api, derr = _make_decoder(kind)
+        if derr is not None:
+            _close_sock(sock)
+            return None, derr
+        try:
+            sock.settimeout(0.05)
+        except Exception:
+            pass
+        return {
+            "sock": sock,
+            "kind": kind,
+            "decoder": dec,
+            "api": api,
+            "outbuf": bytearray(16384),
+            "pending_in": b"",
+            "state": None,
+            "pending": body,
+            "last_data": time.ticks_ms(),
+        }, None
     if ("wav" in ctype or low_path.endswith(".wav") or
             ctype in ("", "application/octet-stream")):
-        fmt, werr, leftover = _read_wav_header(sock, info.get("body", b""))
+        fmt, werr, leftover = _read_wav_header(sock, body)
         if werr is not None:
             _close_sock(sock)
             return None, werr
     elif "pcm" in ctype or "l16" in ctype:
         fmt = {"format": 1, "channels": 1, "rate": 16000, "bits": 16}
-        leftover = info.get("body", b"")
+        leftover = body
     else:
         _close_sock(sock)
         return None, "NOT WAV/PCM"
@@ -397,6 +607,7 @@ def open_playback(station, speaker):
         pass
     return {
         "sock": sock,
+        "kind": "raw",
         "fmt": fmt,
         "state": _new_audio_state(fmt),
         "pending": leftover,
@@ -487,6 +698,12 @@ def draw_radio(screen, stations, scroll, playing, status, warn, volume):
 
 def _stop_stream(conn):
     if conn is not None:
+        dec = conn.get("decoder")
+        if dec is not None:
+            try:
+                dec.close()
+            except Exception:
+                pass
         _close_sock(conn.get("sock"))
 
 
@@ -542,10 +759,22 @@ def main():
                 warn = False
                 dirty = True
             elif data:
-                pcm = _convert_chunk(data, conn["state"])
-                if pcm:
-                    speaker.write(pcm)
-                conn["last_data"] = now
+                if conn.get("kind") == "raw":
+                    pcm = _convert_chunk(data, conn["state"])
+                    derr = None
+                else:
+                    pcm, derr = _decode_encoded(conn, data)
+                if derr is not None:
+                    _stop_stream(conn)
+                    conn = None
+                    playing = None
+                    status = derr
+                    warn = True
+                    dirty = True
+                else:
+                    if pcm:
+                        speaker.write(pcm)
+                    conn["last_data"] = now
             elif got_none:
                 if time.ticks_diff(now, conn["last_data"]) > 12000:
                     _stop_stream(conn)

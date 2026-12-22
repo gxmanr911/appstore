@@ -8,6 +8,10 @@
     {
       "name": "Sample WAV 44k",
       "url": "https://download.samplelib.com/wav/sample-3s.wav"
+    },
+    {
+      "name": "99.9 KTDY",
+      "url": "https://live.amperwave.net/direct/townsquare-ktdyfmmp3-ibc3"
     }
   ]
 }
