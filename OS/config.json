@@ -6,7 +6,7 @@
   },
   "touch": {
     "enabled": true,
-    "invert_x": true,
+    "invert_x": false,
     "invert_y": false,
     "poll_ms": 20
   },

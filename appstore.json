@@ -37,10 +37,24 @@
       "files": ["app.py", "hardware.py"]
     },
     {
+      "name": "Recorder",
+      "folder": "recorder",
+      "updated": "2026-12-22",
+      "description": "Record voice clips and play them back.",
+      "files": ["app.py", "hardware.py"]
+    },
+    {
       "name": "Roku Remote",
       "folder": "roku",
       "updated": "2026-12-22",
       "description": "Control Roku devices on your WiFi.",
+      "files": ["app.py", "hardware.py", "settings.json"]
+    },
+    {
+      "name": "Time Tools",
+      "folder": "time_tools",
+      "updated": "2026-12-22",
+      "description": "Timer, alarms and stopwatch in one app.",
       "files": ["app.py", "hardware.py", "settings.json"]
     },
     {
