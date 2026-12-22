@@ -9,11 +9,13 @@ Pages:
   NETWORK - WiFi on/off, SSID, password, IP address, signal strength
   BLUETOOTH - Bluetooth on/off, name, status, connected devices
   HOTSPOT - host your own WiFi network (name, password, status, clients)
+  UPDATE - OS update info and UPDATE button
 
 Controls:
   Tap a row      - change the value (left half lowers, right half raises)
   Tap UPDATE     - pull the newest OS files from OS/ in the GitHub repo
-  BOOT button    - switch page (DISPLAY / NETWORK / BLUETOOTH / HOTSPOT)
+                   (UPDATE page only; the device reboots after an update)
+  BOOT button    - switch page (DISPLAY / NETWORK / BLUETOOTH / HOTSPOT / UPDATE)
   Hold BOOT      - exit back to the app list
 
 Changes apply at once and are saved to disk.
@@ -70,7 +72,7 @@ SYMBOL_ROWS = (
 ROW_TOP = 82
 ROW_STEP = 46
 ROW_H = 38
-BTN_UPDATE = (166, 316, 134, 34)
+BTN_UPDATE = (143, 300, 180, 42)
 UPDATE_REPO = "gxmanr911/appstore"
 UPDATE_BRANCH = "main"
 UPDATE_OS_FILES = ("main.py", "launcher.py", "settings.py", "display.py",
@@ -171,14 +173,7 @@ def _draw_value_row(screen, index, label, value, value_color=TEXT):
 
 
 def _draw_footer(screen):
-    screen.rect(BTN_UPDATE[0], BTN_UPDATE[1],
-                BTN_UPDATE[2], BTN_UPDATE[3], ACCENT, 2)
-    screen.center_text("UPDATE", BTN_UPDATE[1] + 10, ACCENT, 2, cx=233)
-    if _update_msg:
-        screen.center_text(_clip(screen, _update_msg, 300), 362,
-                           ACCENT if _update_ok else WARN, 2)
-    else:
-        screen.center_text("TAP/SWIPE: CHANGE", 362, MUTED, 2)
+    screen.center_text("TAP/SWIPE: CHANGE", 362, MUTED, 2)
     screen.center_text("BOOT: PAGE   HOLD: EXIT", 386, MUTED, 2)
 
 
@@ -234,6 +229,24 @@ def draw_hotspot(screen, ap_on, ap_ssid, ip, clients, password_set=False):
     _draw_value_row(screen, 4, "CLIENTS", client_text,
                     TEXT if ap_on else MUTED)
     _draw_footer(screen)
+    screen.show()
+
+
+def draw_update(screen):
+    _draw_header(screen, "OS UPDATE")
+    owner, repo, branch = _update_owner_repo()
+    _draw_value_row(screen, 0, "SOURCE", "%s/%s" % (owner, repo))
+    _draw_value_row(screen, 1, "BRANCH", branch)
+    if _update_msg:
+        _draw_value_row(screen, 2, "STATUS", _update_msg,
+                        ACCENT if _update_ok else WARN)
+    else:
+        _draw_value_row(screen, 2, "STATUS", "NOT CHECKED", MUTED)
+    _draw_value_row(screen, 3, "KEEP", "CONFIG FILES", TEXT)
+    screen.rect(BTN_UPDATE[0], BTN_UPDATE[1],
+                BTN_UPDATE[2], BTN_UPDATE[3], ACCENT, 2)
+    screen.center_text("UPDATE", BTN_UPDATE[1] + 14, ACCENT, 2, cx=233)
+    screen.center_text("BOOT: PAGE   HOLD: EXIT", 386, MUTED, 2)
     screen.show()
 
 
@@ -1048,6 +1061,19 @@ def main():
             except Exception:
                 pass
         dirty = True
+        if ok and msg.startswith("OS UPDATED"):
+            print("[settings] update done, rebooting")
+            screen.clear(BG)
+            screen.center_text("OS UPDATED", 180, ACCENT, 3)
+            screen.center_text(msg, 236, TEXT, 2)
+            screen.center_text("REBOOTING...", 276, MUTED, 2)
+            screen.show()
+            time.sleep_ms(1500)
+            try:
+                hw.Power().reset()
+            except Exception as e:
+                print("[settings] reboot failed:", e)
+            return
 
     page = 0
     dirty = True
@@ -1101,7 +1127,7 @@ def main():
                             direction = 1
                     elif abs(max_dx) >= SWIPE_DIST and abs(max_dx) > abs(max_dy):
                         direction = 1 if max_dx > 0 else -1
-                if is_tap and _in_update_button(tx, ty):
+                if page == 4 and is_tap and _in_update_button(tx, ty):
                     do_update()
                     dirty = True
                 elif row >= 0 and direction != 0:
@@ -1210,7 +1236,7 @@ def main():
                                         print("[settings] bluetooth restart failed:", e)
                                         bt = None
                             dirty = True
-                    else:
+                    elif page == 3:
                         if row == 0:
                             if ap_on:
                                 ok, msg = stop_ap_now()
@@ -1266,7 +1292,7 @@ def main():
                 held = time.ticks_diff(now, boot_down)
                 boot_down = None
                 if held >= 40:
-                    page = (page + 1) % 4
+                    page = (page + 1) % 5
                     dirty = True
 
         # BLEManager App/Open/Home controls shared by the launcher.
@@ -1457,7 +1483,7 @@ def main():
             elif page == 2:
                 status, count = bluetooth_status(bt_on, bt)
                 draw_bluetooth(screen, bt_on, bt_name, status, count)
-            else:
+            elif page == 3:
                 ap_ip = ""
                 ap_clients = 0
                 active_ap = False
@@ -1471,6 +1497,8 @@ def main():
                         active_ap = False
                 draw_hotspot(screen, active_ap, ap_ssid, ap_ip, ap_clients,
                              bool(ap_pass))
+            else:
+                draw_update(screen)
             if bt is not None:
                 state_text = "WiFi %s  BT %s" % (
                     "on" if wifi_on else "off",
