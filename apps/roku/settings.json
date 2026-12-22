@@ -1,0 +1,5 @@
+{
+  "roku_ip": "",
+  "port": 8060,
+  "discovery_timeout_ms": 1500
+}

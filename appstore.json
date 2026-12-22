@@ -9,11 +9,46 @@
       "files": ["app.py", "hardware.py"]
     },
     {
+      "name": "BitChat",
+      "folder": "bitchat",
+      "updated": "2026-12-22",
+      "description": "Chat over Bluetooth with nearby devices.",
+      "files": ["app.py", "hardware.py"]
+    },
+    {
       "name": "Blackjack",
       "folder": "blackjack",
       "updated": "2026-12-22",
       "description": "Play Blackjack against the dealer.",
       "files": ["app.py", "hardware.py"]
+    },
+    {
+      "name": "D&D Wiki",
+      "folder": "dnd_wiki",
+      "updated": "2026-12-22",
+      "description": "Look up D&D spells, monsters, classes and races.",
+      "files": ["app.py", "hardware.py"]
+    },
+    {
+      "name": "Game Boy",
+      "folder": "gameboy",
+      "updated": "2026-12-22",
+      "description": "Handheld style game with touch and BLE controls.",
+      "files": ["app.py", "hardware.py"]
+    },
+    {
+      "name": "Roku Remote",
+      "folder": "roku",
+      "updated": "2026-12-22",
+      "description": "Control Roku devices on your WiFi.",
+      "files": ["app.py", "hardware.py", "settings.json"]
+    },
+    {
+      "name": "Watch",
+      "folder": "watch",
+      "updated": "2026-12-22",
+      "description": "Clock, date and weather on one screen.",
+      "files": ["app.py", "hardware.py", "settings.json"]
     },
     {
       "name": "App Store",
