@@ -33,13 +33,14 @@ ACCENT = (0, 255, 102)
 LINE = (0, 70, 30)
 WARN = (255, 80, 110)
 
-TAB_W = 130
+TAB_W = 96
 TAB_H = 34
 TAB_Y = 56
+TAB_GAP = 6
 TABS = (
-    ("TIMER", 233 - TAB_W - 4),
+    ("TIMER", 233 - TAB_W - TAB_GAP - TAB_W // 2),
     ("ALARM", 233 - TAB_W // 2),
-    ("WATCH", 233 + 4),
+    ("WATCH", 233 + TAB_GAP + TAB_W // 2),
 )
 
 # Timer buttons

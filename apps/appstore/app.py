@@ -666,11 +666,12 @@ def draw_detail(screen, app, installed, detail, message, warn):
         screen.center_text("INSTALL", DETAIL_BTN_Y + 15, TEXT, 2, cx=233)
     else:
         can_update = bool(detail and detail.get("has_update"))
-        border = ACCENT if can_update else LINE
-        color = ACCENT if can_update else MUTED
+        border = ACCENT
+        color = ACCENT if can_update else TEXT
         screen.rect(BTN_UPDATE[0], BTN_UPDATE[1],
                     BTN_UPDATE[2], BTN_UPDATE[3], border, 2)
-        screen.center_text("UPDATE", DETAIL_BTN_Y + 15, color, 2, cx=145)
+        screen.center_text("UPDATE" if can_update else "OPEN",
+                           DETAIL_BTN_Y + 15, color, 2, cx=145)
         screen.rect(BTN_UNINSTALL[0], BTN_UNINSTALL[1],
                     BTN_UNINSTALL[2], BTN_UNINSTALL[3], LINE, 2)
         screen.center_text("UNINSTALL", DETAIL_BTN_Y + 15, TEXT, 2, cx=321)
@@ -874,19 +875,31 @@ def main():
                             warn = not ok
                             dirty = True
                             time.sleep_ms(150)
-                        elif (_in_rect(BTN_UPDATE, x, y) and
-                              detail and detail.get("has_update")):
-                            draw_detail(screen, selected, True, detail,
-                                        "UPDATING...", False)
-                            ok, msg = install_or_update(
-                                selected, apps_root, local_hw, True)
-                            if ok:
-                                if detail is not None:
-                                    detail["has_update"] = False
-                            message = msg
-                            warn = not ok
-                            dirty = True
-                            time.sleep_ms(150)
+                        elif _in_rect(BTN_UPDATE, x, y):
+                            if detail and detail.get("has_update"):
+                                draw_detail(screen, selected, True, detail,
+                                            "UPDATING...", False)
+                                ok, msg = install_or_update(
+                                    selected, apps_root, local_hw, True)
+                                if ok:
+                                    if detail is not None:
+                                        detail["has_update"] = False
+                                message = msg
+                                warn = not ok
+                                dirty = True
+                                time.sleep_ms(150)
+                            else:
+                                # No update: OPEN button starts the app via
+                                # the launcher.
+                                try:
+                                    import ble_bus
+                                    ble_bus.request_open(
+                                        selected["folder"])
+                                except Exception as e:
+                                    print("[appstore] open request failed:", e)
+                                print("[appstore] opening:",
+                                      selected["folder"])
+                                return
             touching = False
             touch_down = None
             last_pos = None
