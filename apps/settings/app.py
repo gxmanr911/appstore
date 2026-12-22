@@ -884,6 +884,15 @@ def update_os_from_github(root_dir):
                 merged = remote_obj
             else:
                 merged = _merge_json(local_obj, remote_obj)
+            # The repo owns the touch calibration. Apply its flags so an OS
+            # update fixes touch orientation on boards with old values.
+            if name.lower() == "config.json":
+                rt = remote_obj.get("touch") if isinstance(remote_obj, dict) else None
+                mt = merged.get("touch") if isinstance(merged, dict) else None
+                if isinstance(rt, dict) and isinstance(mt, dict):
+                    for key in ("invert_x", "invert_y"):
+                        if key in rt:
+                            mt[key] = rt[key]
             if local_obj == merged:
                 continue
             new_bytes = json.dumps(merged).encode()
