@@ -1,0 +1,9 @@
+{
+  "sources": [
+    {
+      "name": "Official Apps",
+      "repo": "https://github.com/gxmanr911/appstore",
+      "branch": "main"
+    }
+  ]
+}

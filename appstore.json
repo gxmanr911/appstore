@@ -16,6 +16,13 @@
       "files": ["app.py", "hardware.py"]
     },
     {
+      "name": "App Store",
+      "folder": "appstore",
+      "updated": "2026-12-22",
+      "description": "Install, update and remove apps.",
+      "files": ["app.py", "hardware.py", "settings.json"]
+    },
+    {
       "name": "Device Info",
       "folder": "device_info",
       "updated": "2026-12-22",
