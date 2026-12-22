@@ -797,6 +797,21 @@ def _list_os_files(owner, repo, ref):
     return names
 
 
+def _reboot():
+    """Restart the OS. Soft reset keeps the USB link up for Thonny."""
+    try:
+        import machine
+        if hasattr(machine, "soft_reset"):
+            print("[settings] soft reboot")
+            machine.soft_reset()
+    except Exception as e:
+        print("[settings] soft reboot failed:", e)
+    try:
+        hw.Power().reset()
+    except Exception as e:
+        print("[settings] reboot failed:", e)
+
+
 def _merge_json(local, remote):
     """Keep local setting values and add new keys from the OS file."""
     if isinstance(local, dict) and isinstance(remote, dict):
@@ -1109,10 +1124,7 @@ def main():
             screen.center_text("REBOOTING...", 276, MUTED, 2)
             screen.show()
             time.sleep_ms(1500)
-            try:
-                hw.Power().reset()
-            except Exception as e:
-                print("[settings] reboot failed:", e)
+            _reboot()
             return
 
     page = 0
