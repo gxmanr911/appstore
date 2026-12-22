@@ -58,9 +58,9 @@ LINE = (0, 70, 30)
 WARN = (255, 80, 110)
 
 ITEMS_PER_PAGE = 4
-ROW_TOP = 96
-ROW_STEP = 48
-ROW_H = 42
+GRID_CX = (140, 326)
+GRID_CY = (150, 304)
+CIRCLE_R = 70
 
 DETAIL_BTN_Y = 282
 DETAIL_BTN_H = 46
@@ -82,29 +82,29 @@ def _apps_root():
     return "."
 
 
-def _clip(screen, text, max_width):
+def _clip(screen, text, max_width, scale=2):
     text = str(text)
-    if screen.text_width(text, 2) <= max_width:
+    if screen.text_width(text, scale) <= max_width:
         return text
-    if max_width <= screen.text_width("..", 2):
+    if max_width <= screen.text_width("..", scale):
         return ".."
     cut = len(text)
     while cut > 1:
         cut -= 1
         test = text[:cut] + ".."
-        if screen.text_width(test, 2) <= max_width:
+        if screen.text_width(test, scale) <= max_width:
             return test
     return ".."
 
 
-def _wrap(screen, text, max_width, max_lines=4):
+def _wrap(screen, text, max_width, max_lines=4, scale=2):
     words = str(text).split()
     lines = []
     cur = ""
     cut = False
     for word in words:
         test = word if not cur else cur + " " + word
-        if screen.text_width(test, 2) <= max_width:
+        if screen.text_width(test, scale) <= max_width:
             cur = test
         else:
             if cur:
@@ -117,9 +117,9 @@ def _wrap(screen, text, max_width, max_lines=4):
         lines.append(cur)
     out = []
     for line in lines:
-        out.append(_clip(screen, line, max_width))
+        out.append(_clip(screen, line, max_width, scale))
     if cut and out:
-        out[-1] = _clip(screen, out[-1] + "..", max_width)
+        out[-1] = _clip(screen, out[-1] + "..", max_width, scale)
     return out
 
 
@@ -138,6 +138,21 @@ def _fmt_size(size):
 def _in_rect(rect, x, y):
     return (rect[0] <= x < rect[0] + rect[2] and
             rect[1] <= y < rect[1] + rect[3])
+
+
+def _hit_app(x, y, page, app_count):
+    limit = (CIRCLE_R + 4) * (CIRCLE_R + 4)
+    for slot in range(ITEMS_PER_PAGE):
+        idx = page * ITEMS_PER_PAGE + slot
+        if idx >= app_count:
+            break
+        cx = GRID_CX[slot % 2]
+        cy = GRID_CY[slot // 2]
+        dx = x - cx
+        dy = y - cy
+        if dx * dx + dy * dy <= limit:
+            return idx
+    return None
 
 
 def _url_path(text):
@@ -496,30 +511,40 @@ def draw_store(screen, apps, installed, page, message,
     screen.center_text("APP STORE", 22, ACCENT, 3)
     screen.center_text("%d APPS  PAGE %d/%d" % (
         len(apps), page + 1, total_pages), 52, MUTED, 2)
-    if message:
-        screen.center_text(_clip(screen, message, 340), 74,
-                           WARN if warn else MUTED, 2)
 
     if not apps:
-        screen.center_text("NO APPS FOUND", 170, MUTED, 2)
+        screen.center_text("NO APPS FOUND", 190, MUTED, 2)
     else:
-        for row in range(ITEMS_PER_PAGE):
-            idx = page * ITEMS_PER_PAGE + row
+        for slot in range(ITEMS_PER_PAGE):
+            idx = page * ITEMS_PER_PAGE + slot
             if idx >= len(apps):
                 break
             app = apps[idx]
-            y = ROW_TOP + row * ROW_STEP
-            screen.rect(64, y, 338, ROW_H, LINE, 2)
-            name = _clip(screen, app["name"], 195)
-            screen.text(name, 78, y + 13, TEXT, None, 2)
-            if app["folder"] in installed:
-                screen.text_right("INSTALLED", 390, y + 13, MUTED, None, 2)
-            else:
-                screen.text_right("NEW", 390, y + 13, ACCENT, None, 2)
+            cx = GRID_CX[slot % 2]
+            cy = GRID_CY[slot // 2]
+            is_in = app["folder"] in installed
+            border = ACCENT if is_in else LINE
+            screen.circle(cx, cy, CIRCLE_R, border, False, 3)
+            name_lines = _wrap(screen, app["name"], 112, 2, 2)
+            desc_lines = _wrap(screen, app.get("description", ""),
+                               92, 3, 1)
+            total_h = len(name_lines) * 18 + len(desc_lines) * 11 + 4
+            ty = cy - total_h // 2
+            for line in name_lines:
+                screen.center_text(line, ty, ACCENT if is_in else TEXT,
+                                   2, cx=cx)
+                ty += 18
+            ty += 4
+            for line in desc_lines:
+                screen.center_text(line, ty, MUTED, 1, cx=cx)
+                ty += 11
 
-    screen.center_text("SWIPE: PAGE  TAP: OPEN", 356, MUTED, 2)
-    screen.center_text("BOOT: REFRESH  HOLD: EXIT", 380, MUTED, 2)
-    screen.center_text("PAGE %d/%d" % (page + 1, total_pages), 404, MUTED, 2)
+    if message:
+        screen.center_text(_clip(screen, message, 300), 388,
+                           WARN if warn else MUTED, 2)
+    else:
+        screen.center_text("SWIPE: PAGE  TAP: OPEN", 388, MUTED, 2)
+    screen.center_text("BOOT: RELOAD  HOLD: EXIT", 410, MUTED, 2)
     screen.show()
 
 
@@ -684,10 +709,9 @@ def main():
                 x = touch_down[0]
                 y = touch_down[1]
                 if view == "list":
-                    if ROW_TOP <= y < ROW_TOP + ITEMS_PER_PAGE * ROW_STEP:
-                        row = (y - ROW_TOP) // ROW_STEP
-                        idx = page * ITEMS_PER_PAGE + row
-                        if 0 <= idx < len(apps):
+                    idx = _hit_app(x, y, page, len(apps))
+                    if idx is not None:
+                        if True:
                             selected = apps[idx]
                             view = "detail"
                             detail = {"size": 0, "has_update": False,
