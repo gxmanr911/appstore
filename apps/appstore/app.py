@@ -28,6 +28,7 @@ Controls:
   List page:
     Swipe left/right - next or previous page (4 apps per page)
     Tap an app        - open app detail
+    Tap UPDATE ALL    - update every installed app that has a new version
     BOOT short        - reload sources
     Hold BOOT         - exit back to the app list
   Detail page:
@@ -67,6 +68,7 @@ DETAIL_BTN_H = 46
 BTN_INSTALL = (128, DETAIL_BTN_Y, 210, DETAIL_BTN_H)
 BTN_UPDATE = (64, DETAIL_BTN_Y, 162, DETAIL_BTN_H)
 BTN_UNINSTALL = (240, DETAIL_BTN_Y, 162, DETAIL_BTN_H)
+BTN_UPDATE_ALL = (148, 406, 170, 32)
 
 DEFAULT_SOURCES = [{
     "name": "Official Apps",
@@ -561,6 +563,27 @@ def install_or_update(app, apps_root, local_hw, updating=False):
     return ok, msg
 
 
+def update_all(apps, installed, apps_root, local_hw):
+    """Update every installed app that has a newer file. Returns counts."""
+    updated = 0
+    failed = 0
+    for app in apps:
+        if app["folder"] not in installed:
+            continue
+        detail = check_app(app, apps_root, local_hw)
+        if detail.get("error"):
+            failed += 1
+            continue
+        if not detail.get("has_update"):
+            continue
+        ok, _msg = install_or_update(app, apps_root, local_hw, True)
+        if ok:
+            updated += 1
+        else:
+            failed += 1
+    return updated, failed
+
+
 def draw_store(screen, apps, installed, page, message,
                warn=False, source_count=0):
     screen.clear(BG)
@@ -601,11 +624,14 @@ def draw_store(screen, apps, installed, page, message,
                 ty += 11
 
     if message:
-        screen.center_text(_clip(screen, message, 300), 388,
+        screen.center_text(_clip(screen, message, 300), 384,
                            WARN if warn else MUTED, 2)
     else:
-        screen.center_text("SWIPE: PAGE  TAP: OPEN", 388, MUTED, 2)
-    screen.center_text("BOOT: RELOAD  HOLD: EXIT", 410, MUTED, 2)
+        screen.center_text("SWIPE: PAGE  TAP: OPEN", 384, MUTED, 2)
+    screen.rect(BTN_UPDATE_ALL[0], BTN_UPDATE_ALL[1],
+                BTN_UPDATE_ALL[2], BTN_UPDATE_ALL[3], ACCENT, 2)
+    screen.center_text("UPDATE ALL", BTN_UPDATE_ALL[1] + 9, ACCENT, 2, cx=233)
+    screen.center_text("BOOT: RELOAD  HOLD: EXIT", 442, MUTED, 1)
     screen.show()
 
 
@@ -770,7 +796,27 @@ def main():
                 x = touch_down[0]
                 y = touch_down[1]
                 if view == "list":
-                    idx = _hit_app(x, y, page, len(apps))
+                    idx = None
+                    if _in_rect(BTN_UPDATE_ALL, x, y):
+                        message = "UPDATING ALL..."
+                        warn = False
+                        draw_store(screen, apps, installed, page, message,
+                                   warn, len(sources))
+                        ensure_wifi()
+                        updated, failed = update_all(
+                            apps, installed, apps_root, local_hw)
+                        if failed:
+                            message = "UPDATED %d  FAILED %d" % (updated, failed)
+                            warn = True
+                        elif updated:
+                            message = "UPDATED %d APPS" % updated
+                            warn = False
+                        else:
+                            message = "ALL UP TO DATE"
+                            warn = False
+                        dirty = True
+                    else:
+                        idx = _hit_app(x, y, page, len(apps))
                     if idx is not None:
                         if True:
                             selected = apps[idx]
