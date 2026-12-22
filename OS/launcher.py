@@ -464,6 +464,8 @@ class Launcher:
         self.last_drag_ms = 0
         self.last_fling_ms = 0
         self.prev_down = False
+        self.boot = None
+        self.boot_was_down = False
         self.pending_app = None
         self.press_target = None
         self.last_point = None
@@ -916,8 +918,16 @@ class Launcher:
                 self.pending_app = _ble_poll_home(self.apps)
                 action = self.poll()
                 now_ms = time.ticks_ms()
+                boot_edge = False
+                if self.boot is not None:
+                    try:
+                        down = (self.boot.value() == 0)
+                    except Exception:
+                        down = False
+                    boot_edge = down and not self.boot_was_down
+                    self.boot_was_down = down
                 active = bool(self.prev_down or action is not None or
-                              self.pending_app is not None)
+                              self.pending_app is not None or boot_edge)
                 if self.dimmed:
                     if active:
                         self.wake_from_dim()
@@ -940,6 +950,13 @@ class Launcher:
                     self.enter_dim()
                     time.sleep_ms(config.TOUCH_POLL_MS)
                     continue
+                if boot_edge:
+                    # BOOT on home: jump back to the top of the app list.
+                    self.scroll_px = 0
+                    self.momentum = 0.0
+                    self.last_input_ms = now_ms
+                    action = None
+                    self.draw()
                 if (action is not None and action.get("kind") != "scroll"
                         and time.ticks_diff(now_ms, nav_lock_until) < 0):
                     # ignore tap actions during debounce; scrolling stays live
@@ -1090,6 +1107,13 @@ def main():
     else:
         print("[os] touch disabled by config")
         launcher.input = None
+    try:
+        from machine import Pin
+        launcher.boot = Pin(0, Pin.IN, Pin.PULL_UP)
+        print("[os] boot button ready")
+    except Exception as e:
+        print("[os] boot button unavailable:", e)
+        launcher.boot = None
     global _input
     _input = launcher.input
     try:

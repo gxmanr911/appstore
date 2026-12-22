@@ -78,7 +78,7 @@ UPDATE_BRANCH = "main"
 UPDATE_OS_FILES = ("main.py", "launcher.py", "settings.py", "display.py",
                    "touch.py", "png.py", "ble_bus.py", "home.css",
                    "debug_hw.py")
-UPDATE_SKIP = ("config.json", "options.json", "settings.json")
+UPDATE_SKIP = ()
 _update_msg = ""
 _update_ok = True
 
@@ -797,8 +797,27 @@ def _list_os_files(owner, repo, ref):
     return names
 
 
+def _merge_json(local, remote):
+    """Keep local setting values and add new keys from the OS file."""
+    if isinstance(local, dict) and isinstance(remote, dict):
+        out = {}
+        for key in remote:
+            out[key] = remote[key]
+        for key in local:
+            if (key in remote and isinstance(local[key], dict) and
+                    isinstance(remote[key], dict)):
+                out[key] = _merge_json(local[key], remote[key])
+            else:
+                out[key] = local[key]
+        return out
+    return local
+
+
 def update_os_from_github(root_dir):
-    """Pull the newest OS files from OS/ in the App Store repo."""
+    """Pull the newest OS files from OS/ in the App Store repo.
+
+    JSON files are merged: local values stay, new keys are added.
+    """
     owner, repo, branch = _update_owner_repo()
     print("[settings] OS update repo:", owner, repo, branch)
     try:
@@ -834,18 +853,39 @@ def update_os_from_github(root_dir):
                 old = f.read()
         except Exception:
             old = None
-        if old == data_bytes:
-            continue
+        if name.lower().endswith(".json"):
+            try:
+                remote_obj = json.loads(data_bytes)
+            except Exception as e:
+                print("[settings] OS json invalid:", name, e)
+                continue
+            local_obj = None
+            if old is not None:
+                try:
+                    local_obj = json.loads(old)
+                except Exception:
+                    local_obj = None
+            if local_obj is None:
+                merged = remote_obj
+            else:
+                merged = _merge_json(local_obj, remote_obj)
+            if local_obj == merged:
+                continue
+            new_bytes = json.dumps(merged).encode()
+        else:
+            new_bytes = data_bytes
+            if old == data_bytes:
+                continue
         try:
             tmp = path + ".tmp"
             with open(tmp, "wb") as f:
-                f.write(data_bytes)
+                f.write(new_bytes)
             try:
                 import os
                 os.rename(tmp, path)
             except Exception:
                 with open(path, "wb") as f:
-                    f.write(data_bytes)
+                    f.write(new_bytes)
                 try:
                     os.remove(tmp)
                 except Exception:
