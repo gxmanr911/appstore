@@ -166,7 +166,7 @@ def _format_hm(local_secs):
     if local_secs is None:
         return "--:--"
     y, mo, d, hh, mm, weekday = _clock_parts(local_secs)
-    return "%02d:%02d" % (hh, mm)
+    return "%d:%02d %s" % (hh % 12 or 12, mm, "AM" if hh < 12 else "PM")
 
 
 def _geocode(city):
@@ -234,7 +234,7 @@ def draw_watch(screen, temp_text, cond, updated, local_secs):
         date_text = "NO CLOCK"
     else:
         y, mo, d, hh, mm, weekday = _clock_parts(local_secs)
-        time_text = "%02d:%02d" % (hh, mm)
+        time_text = _format_hm(local_secs)
         date_text = "%s %02d %s %d" % (
             DAYS[weekday], d, MONTHS[(mo - 1) % 12], y)
     screen.clear(BG)
