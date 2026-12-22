@@ -827,6 +827,9 @@ class Bluetooth:
         self._callback = None
         self._tx_handle = None
         self._rx_handle = None
+        self._bitchat_handle = None
+        self._bitchat_rx = []
+        self._bitchat_service_uuid = None
         self._svc_name_handle = None
         self._bright_handle = None
         self._rot_handle = None
@@ -880,6 +883,14 @@ class Bluetooth:
                 (tx_uuid, self._FLAG_NOTIFY),
                 (rx_uuid, self._FLAG_WRITE | self._FLAG_WRITE_NO_RESPONSE),
             ))
+            # BitChat public mesh service (release/mainnet UUID).
+            self._bitchat_service_uuid = bluetooth.UUID(
+                "F47B5E2D-4A9E-4C5A-9B3F-8E1D2C3A4B5C")
+            bitchat_service = (self._bitchat_service_uuid, (
+                (bluetooth.UUID("A1B2C3D4-E5F6-4A5B-8C9D-0E1F2A3B4C5D"),
+                 self._FLAG_READ | self._FLAG_WRITE |
+                 self._FLAG_WRITE_NO_RESPONSE | self._FLAG_NOTIFY),
+            ))
 
             # Control service for BLEManager: real sliders and switches.
             control_uuid = bluetooth.UUID(
@@ -918,8 +929,9 @@ class Bluetooth:
             control_service = (control_uuid, tuple(control_chars))
             try:
                 handles = self.ble.gatts_register_services(
-                    (uart_service, control_service))
+                    (uart_service, control_service, bitchat_service))
                 (self._tx_handle, self._rx_handle) = handles[0]
+                self._bitchat_handle = handles[2][0]
                 (self._svc_name_handle, _sn_d,
                  self._bright_handle, _br_d,
                  self._rot_handle, _ro_d,
@@ -970,12 +982,24 @@ class Bluetooth:
                 self._slot_handle_to_index = {}
                 self._slot_key_for_index = {}
                 self._slot_index_for_key = {}
-                handles = self.ble.gatts_register_services((uart_service,))
-                (self._tx_handle, self._rx_handle) = handles[0]
+                try:
+                    handles = self.ble.gatts_register_services(
+                        (uart_service, bitchat_service))
+                    (self._tx_handle, self._rx_handle) = handles[0]
+                    self._bitchat_handle = handles[1][0]
+                except Exception:
+                    handles = self.ble.gatts_register_services((uart_service,))
+                    (self._tx_handle, self._rx_handle) = handles[0]
+                    self._bitchat_handle = None
             try:
                 self.ble.gatts_set_buffer(self._rx_handle, rxbuf, True)
             except Exception:
                 pass
+            if self._bitchat_handle is not None:
+                try:
+                    self.ble.gatts_set_buffer(self._bitchat_handle, 1024, True)
+                except Exception:
+                    pass
             self.ble.irq(self._irq)
             self._build_payload()
             if advertise:
@@ -1276,9 +1300,8 @@ class Bluetooth:
                 print("[hw] bluetooth callback error:", e)
 
     def _build_payload(self):
-        # Phones need flags, TX power, and the name in the main packet.
-        # The main packet is 31 bytes, so the 128-bit UUID goes in the
-        # scan response. This fits any name up to 23 characters.
+        # Main packet: flags plus the BitChat service UUID so BitChat apps
+        # on phones and tablets can find this board.
         try:
             nb = self.name_value.encode()
         except Exception:
@@ -1286,12 +1309,20 @@ class Bluetooth:
         if len(nb) > 23:
             nb = nb[:23]
         payload = bytearray(b"\x02\x01\x06")       # flags
-        payload += bytes([2, 0x0A, 0x00])          # TX power level (0 dBm)
-        if nb:
+        try:
+            bb = bytes(self._bitchat_service_uuid)
+            if len(bb) + 2 <= 31:
+                payload += bytes([len(bb) + 1, 0x07]) + bb
+        except Exception:
+            pass
+        name_in_main = False
+        if nb and len(payload) + len(nb) + 2 <= 31:
             payload += bytes([len(nb) + 1, 0x09]) + nb
+            name_in_main = True
         self._payload = payload
 
-        # Scan response: complete list of 128-bit service UUIDs (NUS).
+        # Scan response: NUS service UUID for BLEManager, and the name when
+        # it did not fit in the main packet.
         resp = bytearray()
         try:
             b = bytes(self._uart_uuid)
@@ -1299,6 +1330,8 @@ class Bluetooth:
                 resp += bytes([len(b) + 1, 0x07]) + b
         except Exception:
             pass
+        if nb and not name_in_main and len(resp) + len(nb) + 2 <= 31:
+            resp += bytes([len(nb) + 1, 0x09]) + nb
         self._resp_payload = resp
 
         # Fallback for firmware without scan-response support.
@@ -1317,7 +1350,16 @@ class Bluetooth:
                 self.advertise()
         elif event == self._IRQ_GATTS_WRITE:
             conn_handle, attr_handle = data
-            if attr_handle == self._rx_handle:
+            if attr_handle == self._bitchat_handle:
+                try:
+                    value = self.ble.gatts_read(self._bitchat_handle)
+                except Exception:
+                    value = b""
+                if value:
+                    self._bitchat_rx.append(bytes(value))
+                    if len(self._bitchat_rx) > 32:
+                        self._bitchat_rx.pop(0)
+            elif attr_handle == self._rx_handle:
                 try:
                     value = self.ble.gatts_read(self._rx_handle)
                 except Exception:
@@ -1377,6 +1419,36 @@ class Bluetooth:
             except Exception:
                 pass
         return sent
+
+    def bitchat_ready(self):
+        return self.ble is not None and self._bitchat_handle is not None
+
+    def bitchat_send(self, data):
+        """Send a BitChat frame to connected devices. Uses 20-byte chunks."""
+        if self.ble is None or self._bitchat_handle is None:
+            return 0
+        if isinstance(data, str):
+            data = data.encode()
+        data = bytes(data)
+        sent = 0
+        for conn in list(self._connections):
+            try:
+                for i in range(0, len(data), 20):
+                    self.ble.gatts_notify(
+                        conn, self._bitchat_handle, data[i:i + 20])
+                sent += 1
+            except Exception as e:
+                print("[hw] bitchat notify failed:", e)
+        return sent
+
+    def bitchat_receive(self):
+        """Return the next raw BitChat write chunk, or None."""
+        if self._bitchat_rx:
+            return self._bitchat_rx.pop(0)
+        return None
+
+    def bitchat_connected(self):
+        return len(self._connections) > 0
 
     def is_connected(self):
         return len(self._connections) > 0

@@ -1,13 +1,16 @@
-"""BitChat app for esp-OS.
+"""BitChat public chat for esp-OS.
 
-A simple Bluetooth chat client. It uses the board's BLE UART service to
-receive messages from a connected device and to send short messages back.
-It does not use the encrypted BitChat mesh protocol.
+Speaks the BitChat BLE public mesh protocol used by the BitChat phone apps:
+- advertises the BitChat service UUID
+- sends signed announce packets with our nickname and Ed25519 key
+- sends and receives public broadcast messages (type 0x02)
+- reassembles incoming fragment packets
+
+Private encrypted messages need the Noise XX handshake and are not supported.
 
 Controls:
   On-screen HELLO / PING / CLEAR buttons
   BLEManager "Message" text box + SEND and CLEAR buttons
-  Tap screen buttons to send quick messages
   BOOT short - clear chat
   Hold BOOT  - exit back to the app list
 """
@@ -19,6 +22,7 @@ _here = __file__.replace("\\", "/")
 _app_dir = _here[: _here.rfind("/")] if "/" in _here else "."
 
 import hardware as hw  # noqa: E402
+import bitproto as bp  # noqa: E402
 
 BG = (0, 0, 0)
 TEXT = (51, 255, 102)
@@ -28,6 +32,7 @@ LINE = (0, 70, 30)
 WARN = (255, 80, 110)
 
 MAX_MESSAGES = 5
+MAX_TEXT_BYTES = 120
 BTN_HELLO = (62, 336, 110, 48)
 BTN_PING = (178, 336, 110, 48)
 BTN_CLEAR = (294, 336, 110, 48)
@@ -99,18 +104,20 @@ def draw_chat(screen, messages, connected, status):
     screen.clear(BG)
     screen.center_text("BITCHAT", 18, ACCENT, 3)
     if connected:
-        screen.center_text("BLE CONNECTED", 46, MUTED, 2)
+        screen.center_text("BITCHAT LINK UP", 46, MUTED, 2)
     else:
-        screen.center_text("BLE WAITING", 46, MUTED, 2)
+        screen.center_text("WAITING FOR BITCHAT", 46, MUTED, 2)
     if status:
         screen.center_text(_clip(screen, status, 340), 68,
-                           WARN if "NO" in str(status) else MUTED, 2)
+                           WARN if "NO " in str(status) or "WAIT" in str(status)
+                           else MUTED, 2)
 
     screen.rect(58, 92, 350, 230, LINE, 2)
     y = 104
     if not messages:
-        screen.center_text("NO MESSAGES", 190, MUTED, 2)
-        screen.center_text("SEND HELLO OR USE BLE", 216, MUTED, 1)
+        screen.center_text("PUBLIC CHAT", 170, MUTED, 2)
+        screen.center_text("CHAT WITH BITCHAT APPS", 198, MUTED, 1)
+        screen.center_text("ON PHONES AND TABLETS", 214, MUTED, 1)
     else:
         for line in messages:
             if y > 304:
@@ -133,15 +140,39 @@ def draw_chat(screen, messages, connected, status):
     screen.show()
 
 
+def _make_identity(bt):
+    raw = b""
+    try:
+        import machine
+        raw = bytes(machine.unique_id())
+    except Exception:
+        raw = b""
+    if not raw and bt is not None:
+        try:
+            raw = str(bt.address()).encode()
+        except Exception:
+            raw = b""
+    if not raw:
+        raw = b"esp-os-bitchat"
+    seed = bp.sha256(b"esp-os-bitchat-v1\x00" + raw)
+    expanded, signing_pub = bp.keypair(seed)
+    noise_pub = signing_pub
+    peer_id = bp.sha256(noise_pub)[:8]
+    nickname = "ESP-" + peer_id[:2].hex().upper()
+    return expanded, signing_pub, noise_pub, peer_id, nickname
+
+
 def main():
     screen = hw.Screen(auto_refresh=False)
     touch = hw.TouchPad()
     boot = hw.Button()
     messages = []
     status = ""
-    connected = False
+    peers = {}
+    dirty = True
 
     bt = None
+    ble_ok = False
     try:
         bt_name = str(getattr(getattr(hw, "config", None),
                               "BLUETOOTH_NAME", "ESP-OS") or "ESP-OS")
@@ -153,6 +184,7 @@ def main():
             bt.add_control("clear", "button", label="CLEAR", value=0)
             bt.set_control("status", "BITCHAT READY")
             bt.refresh_controls()
+            ble_ok = bool(getattr(bt, "bitchat_ready", lambda: False)())
         else:
             bt = None
     except Exception as e:
@@ -160,38 +192,256 @@ def main():
         bt = None
     if bt is None:
         status = "BLE OFF"
+    elif not ble_ok:
+        status = "UPDATE ESP-OS BLE"
+    else:
+        status = "STARTING"
+
+    expanded, signing_pub, noise_pub, peer_id, nickname = _make_identity(bt)
+    announce_frame = None
+    announce_ts = 0
+    clock_base_ms = None
+    clock_ticks = None
+    last_announce_send = None
+    was_connected = False
+    rx_buf = bytearray()
+    frags = {}
+
+    def clock_set():
+        return clock_base_ms is not None
+
+    def now_ms():
+        if clock_base_ms is None:
+            return 0
+        try:
+            dt = time.ticks_diff(time.ticks_ms(), clock_ticks)
+        except Exception:
+            dt = 0
+        return clock_base_ms + max(0, dt)
+
+    def set_clock_from_packet(ts):
+        nonlocal clock_base_ms, clock_ticks, announce_frame, announce_ts
+        try:
+            ts = int(ts)
+        except Exception:
+            return
+        if ts < 1500000000000:
+            return
+        if clock_base_ms is None:
+            clock_base_ms = ts
+            clock_ticks = time.ticks_ms()
+            announce_frame = None
+            announce_ts = 0
+            print("[bitchat] clock from peer:", ts)
+        else:
+            diff = ts - now_ms()
+            if diff > 30000 or diff < -30000:
+                clock_base_ms = ts
+                clock_ticks = time.ticks_ms()
+                announce_frame = None
+                announce_ts = 0
+
+    def send_announce(force=False):
+        nonlocal announce_frame, announce_ts, last_announce_send, status
+        if bt is None or not ble_ok or not clock_set():
+            return False
+        now = time.ticks_ms()
+        ts = now_ms()
+        if (announce_frame is None or abs(ts - announce_ts) > 240000):
+            payload = bp.announce_payload(nickname, noise_pub, signing_pub)
+            announce_frame = bp.sign_and_encode(
+                expanded, bp.TYPE_ANNOUNCE, peer_id, ts, payload,
+                ttl=bp.MESSAGE_TTL)
+            announce_ts = ts
+            print("[bitchat] signed announce", nickname)
+        if (not force and last_announce_send is not None and
+                time.ticks_diff(now, last_announce_send) < 1800):
+            return False
+        sent = bt.bitchat_send(announce_frame)
+        last_announce_send = now
+        if sent:
+            print("[bitchat] announce sent")
+        return sent > 0
 
     def send_text(text):
-        nonlocal status
-        text = _clean_text(text, 96)
+        nonlocal status, dirty
+        text = _clean_text(text, 100)
         if not text:
             return
-        if bt is None:
+        if bt is None or not ble_ok:
             status = "NO BLE"
+            dirty = True
             return
+        if not clock_set():
+            status = "WAIT FOR BITCHAT APP"
+            dirty = True
+            return
+        data = text.encode("utf-8")
+        if len(data) > MAX_TEXT_BYTES:
+            data = data[:MAX_TEXT_BYTES]
+            text = data.decode("utf-8", "ignore")
+        status = "SIGNING..."
+        dirty = True
+        draw_chat(screen, messages, bt.bitchat_connected(), status)
+        send_announce(force=True)
+        frame = bp.sign_and_encode(
+            expanded, bp.TYPE_MESSAGE, peer_id, now_ms(), data,
+            ttl=bp.MESSAGE_TTL)
         try:
-            sent = bt.send(text)
-            add_message(messages, "ME: " + text)
-            status = "SENT %d" % int(sent)
-            bt.set_control("status", status)
-            if sent == 0:
-                status = "NO PEER"
-                add_message(messages, "NO BLE PEER")
+            sent = bt.bitchat_send(frame)
         except Exception as e:
             print("[bitchat] send failed:", e)
-            status = "SEND FAILED"
-            add_message(messages, "SEND FAILED")
+            sent = 0
+        add_message(messages, "ME: " + text)
+        if sent:
+            status = "SENT"
+        else:
+            status = "NO BLE LINK"
+            add_message(messages, "NO BLE LINK")
+        try:
+            bt.set_control("status", status)
+        except Exception:
+            pass
+        dirty = True
+
+    def handle_fragment(pkt):
+        payload = pkt.get("payload") or b""
+        if len(payload) < 13:
+            return None
+        fid = bytes(payload[:8])
+        idx = int.from_bytes(payload[8:10], "big")
+        total = int.from_bytes(payload[10:12], "big")
+        if total <= 0 or total > 64:
+            return None
+        if len(frags) > 16:
+            frags.clear()
+        key = bytes(pkt.get("sender") or b"") + fid
+        entry = frags.get(key)
+        if entry is None or entry.get("total") != total:
+            entry = {"total": total, "type": payload[12], "chunks": {}}
+            frags[key] = entry
+        entry["chunks"][idx] = bytes(payload[13:])
+        if len(entry["chunks"]) < total:
+            return None
+        try:
+            inner = b"".join(entry["chunks"][i] for i in range(total))
+        except Exception:
+            frags.pop(key, None)
+            return None
+        frags.pop(key, None)
+        return bp.decode_packet(inner)
+
+    def handle_packet(pkt, depth=0):
+        nonlocal status, dirty
+        if pkt is None:
+            return
+        ptype = pkt.get("type")
+        sender = pkt.get("sender") or b""
+        set_clock_from_packet(pkt.get("timestamp", 0))
+        if ptype == bp.TYPE_FRAGMENT:
+            if depth < 2:
+                inner = handle_fragment(pkt)
+                if inner is not None:
+                    handle_packet(inner, depth + 1)
+            return
+        if sender == peer_id:
+            return
+        if ptype == bp.TYPE_ANNOUNCE:
+            nick, noise, signing = bp.parse_announcement(pkt.get("payload") or b"")
+            if noise is None:
+                return
+            pid = bp.sha256(noise)[:8]
+            if nick:
+                peers[pid] = nick
+                status = "PEER " + _clean_text(nick, 20)
+                print("[bitchat] peer:", nick, pid[:4].hex())
+                send_announce(force=True)
+            dirty = True
+        elif ptype == bp.TYPE_MESSAGE:
+            content = _clean_text(pkt.get("payload") or b"", 160)
+            if not content:
+                return
+            name = peers.get(sender)
+            if not name:
+                name = "PEER-" + sender[:2].hex().upper()
+            add_message(messages, name + ": " + content)
+            status = "NEW MESSAGE"
+            dirty = True
+        elif ptype in (bp.TYPE_NOISE_HANDSHAKE, bp.TYPE_NOISE_ENCRYPTED):
+            # Encrypted private messages are not supported.
+            return
+
+    def process_rx():
+        nonlocal dirty, status
+        while len(rx_buf) > 0:
+            first = rx_buf[0]
+            if first not in (1, 2):
+                # Drop leading padding bytes from long BLE frames.
+                pad = first
+                if (1 <= pad <= 255 and len(rx_buf) >= pad and
+                        all(b == pad for b in rx_buf[:pad])):
+                    del rx_buf[:pad]
+                    continue
+                del rx_buf[0]
+                continue
+            size = bp.expected_frame_size(rx_buf)
+            if size is None or len(rx_buf) < size:
+                if len(rx_buf) > 4096:
+                    del rx_buf[:]
+                return
+            frame = bytes(rx_buf[:size])
+            del rx_buf[:size]
+            pkt = bp.decode_packet(frame)
+            if pkt is not None:
+                handle_packet(pkt)
+
+    # Initial draw before first loop.
+    draw_chat(screen, messages, False, status)
 
     touching = False
     touch_down = None
     last_seen = 0
     max_d2 = 0
     boot_down = None
-    dirty = True
-    last_conn = -1
+    dirty = False
+    last_conn = None
+    last_clock = None
+    last_announce_check = 0
 
     while True:
         now = time.ticks_ms()
+
+        if bt is not None and ble_ok:
+            try:
+                while True:
+                    chunk = bt.bitchat_receive()
+                    if chunk is None:
+                        break
+                    rx_buf.extend(chunk)
+                if len(rx_buf) > 0:
+                    before = len(messages)
+                    process_rx()
+                    dirty = True
+            except Exception as e:
+                print("[bitchat] rx failed:", e)
+
+            try:
+                connected = bool(bt.bitchat_connected())
+            except Exception:
+                connected = False
+            if connected != was_connected:
+                was_connected = connected
+                if connected:
+                    status = "LINK UP"
+                    last_announce_send = None
+                else:
+                    status = "LINK LOST"
+                dirty = True
+            if connected and clock_set():
+                if (last_announce_send is None or
+                        time.ticks_diff(now, last_announce_send) >= 1800):
+                    send_announce()
+                    dirty = True
 
         p = touch.read()
         if p is not None:
@@ -223,10 +473,6 @@ def main():
 
         if bt is not None:
             try:
-                connected = bool(bt.is_connected())
-            except Exception:
-                connected = False
-            try:
                 while True:
                     ev = bt.poll_control()
                     if ev is None:
@@ -257,18 +503,6 @@ def main():
                         dirty = True
             except Exception as e:
                 print("[bitchat] BLE poll failed:", e)
-            try:
-                while True:
-                    data = bt.wait_receive(0)
-                    if data is None:
-                        break
-                    text = _clean_text(data, 120)
-                    if text:
-                        add_message(messages, "RX: " + text)
-                        status = "NEW MESSAGE"
-                        dirty = True
-            except Exception as e:
-                print("[bitchat] receive failed:", e)
 
         if boot.pressed():
             if boot_down is None:
@@ -285,21 +519,12 @@ def main():
                     status = "CLEARED"
                     dirty = True
 
-        if last_conn != (1 if connected else 0):
-            last_conn = 1 if connected else 0
-            if bt is not None:
-                try:
-                    bt.set_control("status",
-                                   "CONNECTED" if connected else "WAITING")
-                except Exception:
-                    pass
-            dirty = True
-
         if dirty:
+            connected = bool(bt is not None and ble_ok and was_connected)
             draw_chat(screen, messages, connected, status)
             dirty = False
 
-        time.sleep_ms(20)
+        time.sleep_ms(15)
 
 
 if __name__ == "__main__":

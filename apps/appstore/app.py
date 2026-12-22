@@ -215,6 +215,34 @@ def _github_owner_repo(source):
     return parts[0], parts[1]
 
 
+def _github_branch_sha(owner, repo, branch):
+    """Ask GitHub for the newest commit SHA on a branch."""
+    url = "https://api.github.com/repos/%s/%s/commits/%s" % (
+        owner, repo, _url_path(branch))
+    headers = {
+        "User-Agent": "esp-OS",
+        "Accept": "application/vnd.github+json",
+    }
+    try:
+        text = hw.http_get(_fresh_url(url), timeout=10, headers=headers)
+    except Exception as e:
+        print("[appstore] commit lookup failed:", e)
+        return None
+    if not text:
+        return None
+    try:
+        data = json.loads(text)
+    except Exception as e:
+        print("[appstore] commit json failed:", e)
+        return None
+    if not isinstance(data, dict):
+        return None
+    sha = str(data.get("sha", "") or "")
+    if len(sha) < 7:
+        return None
+    return sha
+
+
 def source_base(source):
     if not isinstance(source, dict):
         return None
@@ -272,6 +300,20 @@ def ensure_wifi():
 
 def fetch_manifest(source, index):
     base = source_base(source)
+    parsed = _github_owner_repo(source) if isinstance(source, dict) else None
+    if parsed is not None and not source.get("base") and not source.get("url"):
+        owner, repo = parsed
+        branch = str(source.get("branch", "main") or "main")
+        sha = _github_branch_sha(owner, repo, branch)
+        if sha:
+            base = "https://raw.githubusercontent.com/%s/%s/%s/" % (
+                owner, repo, sha)
+            path = str(source.get("path", "") or "").strip("/")
+            if path:
+                base += _url_path(path) + "/"
+            print("[appstore] commit:", sha[:12])
+        else:
+            print("[appstore] commit lookup failed, using branch URL")
     murl = manifest_url(source, base)
     if not murl:
         return None, "BAD SOURCE %d" % (index + 1)

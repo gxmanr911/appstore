@@ -13,7 +13,7 @@
       "folder": "bitchat",
       "updated": "2026-12-22",
       "description": "Chat over Bluetooth with nearby devices.",
-      "files": ["app.py", "hardware.py"]
+      "files": ["app.py", "hardware.py", "bitproto.py"]
     },
     {
       "name": "Blackjack",
