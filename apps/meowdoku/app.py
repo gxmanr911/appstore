@@ -3,22 +3,26 @@
 Rules:
   Put one cat in each row, each column and each colored area.
   Cats cannot touch, even on a corner.
+  Crosses (X) are safe marks for empty cells. They do not count as cats.
 
 Each new puzzle is made on the board and has only one solution.
 
+Sizes:
+  The app starts on 4x4.
+  5x5 unlocks after you beat 3 puzzles on 4x4.
+  A new puzzle of the same size starts 3 seconds after you solve one.
+
 Controls:
-  Tap a cell      - put a cat or remove the cat
-  Tap 4x4/5x5/6x6 - change grid size and start a new puzzle
-  Tap CLEAR       - remove all cats
+  Tap a cell      - empty -> X -> cat -> empty
+  Tap 4x4/5x5     - change grid size and start a new puzzle
+  Tap CLEAR       - remove all cats and crosses
   Tap NEW PUZZLE  - make a new puzzle of the same size
   BOOT short      - new puzzle
   Hold BOOT       - exit to the app list
 
-Size setting is saved in settings.json in this app folder:
+Progress is saved in settings.json in this app folder:
 
-  {"size": 5}
-
-Use 4, 5 or 6. The in-app size buttons also change and save it.
+  {"size": 4, "wins_4x4": 0}
 """
 
 import random
@@ -31,8 +35,10 @@ import hardware as hw  # noqa: E402
 
 hw.SETTINGS_PATH = (_app_dir + "/settings.json") if _app_dir else "settings.json"
 
-DEFAULTS = {"size": 5}
-SIZES = (4, 5, 6)
+DEFAULTS = {"size": 4, "wins_4x4": 0}
+SIZES = (4, 5)
+UNLOCK_WINS = 3
+SOLVED_MS = 3000
 
 _PAL = hw.palette()
 BG = _PAL["bg"]
@@ -52,20 +58,40 @@ REGION_COLORS = (
     hw.mix(_PAL["bg"], _PAL["accent"], 0.32),
     hw.mix(_PAL["bg"], _PAL["danger"], 0.20),
     hw.mix(_PAL["bg"], _PAL["muted"], 0.45),
-    hw.mix(_PAL["bg"], _PAL["danger"], 0.36),
 )
 
 GRID_SIDE = 264
 GRID_TOP = 84
 
-BTN_SIZES = ((127, 32, 68, 28), (198, 32, 68, 28), (269, 32, 68, 28))
+BTN_SIZES = ((135, 32, 92, 28), (239, 32, 92, 28))
 BTN_CLEAR = (84, 370, 140, 34)
 BTN_NEW = (242, 370, 140, 34)
+
+MARK_NONE = 0
+MARK_CROSS = 1
+MARK_CAT = 2
 
 
 def _in_rect(rect, x, y):
     return (rect[0] <= x < rect[0] + rect[2] and
             rect[1] <= y < rect[1] + rect[3])
+
+
+def _next_mark(cur):
+    """Tap cycle: empty -> cross -> cat -> empty."""
+    if cur == MARK_NONE:
+        return MARK_CROSS
+    if cur == MARK_CROSS:
+        return MARK_CAT
+    return MARK_NONE
+
+
+def size_unlocked(size, wins):
+    if size == 4:
+        return True
+    if size == 5:
+        return int(wins) >= UNLOCK_WINS
+    return False
 
 
 def _shuffled(n):
@@ -212,12 +238,12 @@ def generate_puzzle(n, attempts=300):
     return regions, sol
 
 
-def _conflicts(cats, regions, n):
-    """Return True if a cat at (r, c) breaks a rule."""
+def _conflicts(board, regions, n):
+    """Return True for each cat cell that breaks a rule."""
     out = [[False] * n for _ in range(n)]
     for r in range(n):
         for c in range(n):
-            if not cats[r][c]:
+            if board[r][c] != MARK_CAT:
                 continue
             bad = False
             for r2 in range(n):
@@ -226,7 +252,7 @@ def _conflicts(cats, regions, n):
                 for c2 in range(n):
                     if r2 == r and c2 == c:
                         continue
-                    if not cats[r2][c2]:
+                    if board[r2][c2] != MARK_CAT:
                         continue
                     if r2 == r or c2 == c or regions[r2][c2] == regions[r][c]:
                         bad = True
@@ -238,11 +264,11 @@ def _conflicts(cats, regions, n):
     return out
 
 
-def _count_cats(cats, n):
+def _count_cats(board, n):
     total = 0
     for r in range(n):
         for c in range(n):
-            if cats[r][c]:
+            if board[r][c] == MARK_CAT:
                 total += 1
     return total
 
@@ -271,44 +297,64 @@ def _draw_cat(screen, cx, cy, radius, color):
     screen.fill_rect(cx - 1, cy + max(1, r // 3), 2, 2, BG)
 
 
-def draw_game(screen, regions, cats, n, status, warn, solved):
+def _draw_cross(screen, cx, cy, radius, color):
+    r = int(radius)
+    screen.line(cx - r, cy - r, cx + r, cy + r, color, 2)
+    screen.line(cx - r, cy + r, cx + r, cy - r, color, 2)
+
+
+def _draw_grid_cell(screen, regions, r, c, n, mark, bad):
+    """Redraw one grid cell with its area color, lines and mark."""
+    gx, gy, cell, side = _grid_geom(n)
+    x = gx + c * cell
+    y = gy + r * cell
+    rid = regions[r][c] % len(REGION_COLORS)
+    screen.fill_rect(x, y, cell, cell, REGION_COLORS[rid])
+    screen.fill_rect(x, y, cell, 2, GRID_LINE)
+    screen.fill_rect(x, y, 2, cell, GRID_LINE)
+    if r == n - 1:
+        screen.fill_rect(x, y + cell - 2, cell, 2, GRID_LINE)
+    if c == n - 1:
+        screen.fill_rect(x + cell - 2, y, 2, cell, GRID_LINE)
+    cx = x + cell // 2
+    cy = y + cell // 2
+    if mark == MARK_CAT:
+        color = CAT_BAD if bad else CAT
+        _draw_cat(screen, cx, cy, max(8, cell // 3), color)
+    elif mark == MARK_CROSS:
+        _draw_cross(screen, cx, cy, max(6, cell // 5), MUTED)
+
+
+def update_status_line(screen, status, warn, solved):
+    screen.fill_rect(58, 60, 350, 22, BG)
+    if status:
+        screen.center_text(status, 64, ACCENT if solved else
+                           (WARN if warn else MUTED), 2)
+
+
+def draw_game(screen, regions, board, n, status, warn, solved, wins=0):
     screen.clear(BG)
     screen.center_text("MEOWDOKU", 10, ACCENT, 2)
 
     for i, size in enumerate(SIZES):
         rect = BTN_SIZES[i]
         active = (size == n)
-        screen.rect(rect[0], rect[1], rect[2], rect[3],
-                    ACCENT if active else LINE, 2)
+        unlocked = size_unlocked(size, wins)
+        border = ACCENT if active else LINE
+        color = ACCENT if active else (TEXT if unlocked else MUTED)
+        screen.rect(rect[0], rect[1], rect[2], rect[3], border, 2)
         screen.center_text("%dx%d" % (size, size), rect[1] + 7,
-                           ACCENT if active else MUTED, 2,
-                           cx=rect[0] + rect[2] // 2)
+                           color, 2, cx=rect[0] + rect[2] // 2)
 
     if status:
         screen.center_text(status, 64, ACCENT if solved else
                            (WARN if warn else MUTED), 2)
 
-    gx, gy, cell, side = _grid_geom(n)
+    bad = _conflicts(board, regions, n)
     for r in range(n):
         for c in range(n):
-            x = gx + c * cell
-            y = gy + r * cell
-            rid = regions[r][c] % len(REGION_COLORS)
-            screen.fill_rect(x, y, cell, cell, REGION_COLORS[rid])
-
-    for i in range(n + 1):
-        screen.fill_rect(gx + i * cell, gy, 2, side, GRID_LINE)
-        screen.fill_rect(gx, gy + i * cell, side, 2, GRID_LINE)
-
-    bad = _conflicts(cats, regions, n)
-    for r in range(n):
-        for c in range(n):
-            if not cats[r][c]:
-                continue
-            cx = gx + c * cell + cell // 2
-            cy = gy + r * cell + cell // 2
-            color = CAT_BAD if bad[r][c] else CAT
-            _draw_cat(screen, cx, cy, max(8, cell // 3), color)
+            _draw_grid_cell(screen, regions, r, c, n,
+                            board[r][c], bad[r][c])
 
     screen.rect(BTN_CLEAR[0], BTN_CLEAR[1], BTN_CLEAR[2], BTN_CLEAR[3],
                 LINE, 2)
@@ -328,30 +374,35 @@ def main():
     boot = hw.Button()
     settings = hw.load_settings(DEFAULTS)
     try:
-        n = int(settings.get("size", 5))
+        wins = max(0, int(settings.get("wins_4x4", 0)))
     except Exception:
-        n = 5
-    if n not in SIZES:
-        n = 5
-
+        wins = 0
+    # Always start on 4x4. 5x5 unlocks after enough 4x4 wins.
+    n = 4
     regions, solution = generate_puzzle(n)
-    cats = [[False] * n for _ in range(n)]
+    board = [[MARK_NONE] * n for _ in range(n)]
     status = "CATS 0/%d" % n
     warn = False
     solved = False
+    solved_at = None
+    unlock_pending = False
     dirty = True
 
     def new_puzzle(size):
-        nonlocal n, regions, solution, cats, status, warn, solved
+        nonlocal n, regions, solution, board, status, warn, solved, solved_at
         if size not in SIZES:
-            size = 5
+            size = 4
+        if not size_unlocked(size, wins):
+            size = 4
         n = size
         regions, solution = generate_puzzle(n)
-        cats = [[False] * n for _ in range(n)]
+        board = [[MARK_NONE] * n for _ in range(n)]
         status = "CATS 0/%d" % n
         warn = False
         solved = False
+        solved_at = None
         settings["size"] = n
+        settings["wins_4x4"] = wins
         try:
             hw.save_settings(settings)
         except Exception as e:
@@ -360,8 +411,8 @@ def main():
 
     def update_status():
         nonlocal status, warn, solved
-        total = _count_cats(cats, n)
-        bad = _conflicts(cats, regions, n)
+        total = _count_cats(board, n)
+        bad = _conflicts(board, regions, n)
         any_bad = False
         for r in range(n):
             for c in range(n):
@@ -381,7 +432,15 @@ def main():
             status = "CATS %d/%d" % (total, n)
             warn = False
 
-    print("[meowdoku] start:", n, "x", n)
+    def save_progress():
+        settings["size"] = n
+        settings["wins_4x4"] = wins
+        try:
+            hw.save_settings(settings)
+        except Exception as e:
+            print("[meowdoku] save failed:", e)
+
+    print("[meowdoku] start:", n, "x", n, "wins:", wins)
 
     touching = False
     touch_down = None
@@ -414,13 +473,29 @@ def main():
                         picked = size
                         break
                 if picked is not None:
-                    if picked != n:
+                    if not size_unlocked(picked, wins):
+                        p_wins = wins if wins < UNLOCK_WINS else UNLOCK_WINS
+                        status = "5x5 LOCKED %d/%d WINS" % (
+                            p_wins, UNLOCK_WINS)
+                        warn = True
+                        update_status_line(screen, status, warn, solved)
+                    elif picked != n:
                         new_puzzle(picked)
-                    dirty = True
+                        dirty = True
                 elif _in_rect(BTN_CLEAR, tx, ty):
-                    cats = [[False] * n for _ in range(n)]
+                    old_board = [row[:] for row in board]
+                    old_bad = _conflicts(board, regions, n)
+                    board = [[MARK_NONE] * n for _ in range(n)]
                     update_status()
-                    dirty = True
+                    solved_at = None
+                    for rr in range(n):
+                        for cc in range(n):
+                            if (old_board[rr][cc] != MARK_NONE or
+                                    old_bad[rr][cc]):
+                                _draw_grid_cell(screen, regions, rr, cc,
+                                                n, MARK_NONE, False)
+                    update_status_line(screen, status, warn, solved)
+                    screen.show()
                 elif _in_rect(BTN_NEW, tx, ty):
                     new_puzzle(n)
                     dirty = True
@@ -430,9 +505,24 @@ def main():
                         c = (tx - gx) // cell
                         r = (ty - gy) // cell
                         if 0 <= r < n and 0 <= c < n:
-                            cats[r][c] = not cats[r][c]
+                            old_bad = _conflicts(board, regions, n)
+                            board[r][c] = _next_mark(board[r][c])
                             update_status()
-                            dirty = True
+                            if not solved:
+                                solved_at = None
+                            new_bad = _conflicts(board, regions, n)
+                            _draw_grid_cell(screen, regions, r, c, n,
+                                            board[r][c], new_bad[r][c])
+                            for rr in range(n):
+                                for cc in range(n):
+                                    if rr == r and cc == c:
+                                        continue
+                                    if old_bad[rr][cc] != new_bad[rr][cc]:
+                                        _draw_grid_cell(
+                                            screen, regions, rr, cc, n,
+                                            board[rr][cc], new_bad[rr][cc])
+                            update_status_line(screen, status, warn, solved)
+                            screen.show()
             touching = False
             touch_down = None
             max_d2 = 0
@@ -451,8 +541,29 @@ def main():
                     new_puzzle(n)
                     dirty = True
 
+        # Count a solved 4x4 puzzle and unlock 5x5 after enough wins.
+        if solved and solved_at is None:
+            solved_at = now
+            if n == 4:
+                wins += 1
+                save_progress()
+                print("[meowdoku] 4x4 solved, wins:", wins)
+                if wins == UNLOCK_WINS:
+                    unlock_pending = True
+                    print("[meowdoku] 5x5 unlocked")
+        elif not solved and solved_at is not None:
+            solved_at = None
+
+        # After a win, show SOLVED! for a few seconds, then a new puzzle.
+        if solved_at is not None and time.ticks_diff(now, solved_at) >= SOLVED_MS:
+            new_puzzle(n)
+            if unlock_pending:
+                status = "5x5 UNLOCKED!"
+                unlock_pending = False
+            dirty = True
+
         if dirty:
-            draw_game(screen, regions, cats, n, status, warn, solved)
+            draw_game(screen, regions, board, n, status, warn, solved, wins)
             dirty = False
 
         time.sleep_ms(20)

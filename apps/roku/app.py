@@ -251,6 +251,17 @@ def draw_remote(screen, ip, message, warn=False, keys_sent=0):
     screen.show()
 
 
+def update_remote_status(screen, message, warn, keys_sent):
+    """Redraw only the message line and the key count."""
+    screen.fill_rect(63, 52, 340, 24, BG)
+    if message:
+        screen.center_text(_clip(screen, message, 330), 56,
+                           WARN if warn else MUTED, 2)
+    screen.fill_rect(110, 380, 246, 22, BG)
+    screen.center_text("KEYS SENT %d" % int(keys_sent), 384, MUTED, 2)
+    screen.show()
+
+
 def _device_at(x, y, count):
     if not (128 <= x < 338 and DEVICE_Y0 <= y < DEVICE_Y0 + DEVICE_MAX * DEVICE_STEP):
         return None
@@ -410,10 +421,12 @@ def main():
                         if key is not None:
                             if not ip:
                                 scan_devices()
-                            if ip:
+                                dirty = True
+                            else:
                                 message = "SENDING..."
-                                draw_remote(screen, ip, message, False,
-                                            keys_sent)
+                                warn = False
+                                update_remote_status(screen, message, False,
+                                                     keys_sent)
                                 ok, err = send_key(ip, key, port)
                                 if ok:
                                     keys_sent += 1
@@ -422,7 +435,8 @@ def main():
                                 else:
                                     message = err or "SEND FAILED"
                                     warn = True
-                            dirty = True
+                                update_remote_status(screen, message, warn,
+                                                     keys_sent)
             touching = False
             touch_down = None
             max_d2 = 0

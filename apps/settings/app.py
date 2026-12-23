@@ -315,6 +315,14 @@ def draw_keyboard(screen, title, text, mode, shift):
     return rects
 
 
+def update_keyboard_text(screen, text):
+    """Redraw only the text field while typing."""
+    screen.fill_rect(64, 42, 338, 36, _PAL["card"])
+    screen.rect(64, 42, 338, 36, LINE, 2)
+    screen.text(_tail_clip(screen, text, 316), 74, 53, TEXT, None, 2)
+    screen.show()
+
+
 def _key_at(rects, x, y):
     for rect in rects:
         if rect[0] <= x < rect[0] + rect[2] and rect[1] <= y < rect[1] + rect[3]:
@@ -326,6 +334,7 @@ def run_keyboard(screen, touch, boot, title, text, max_len=64):
     mode = "letters"
     shift = False
     dirty = True
+    text_dirty = False
     rects = []
     touch_down = None
     max_d2 = 0
@@ -370,18 +379,18 @@ def run_keyboard(screen, touch, boot, title, text, max_len=64):
                         elif key == "SPC":
                             if len(text) < max_len:
                                 text += " "
-                                dirty = True
+                                text_dirty = True
                         elif key == "DEL":
                             if text:
                                 text = text[:-1]
-                                dirty = True
+                                text_dirty = True
                         else:
                             ch = key
                             if mode == "letters" and shift and "a" <= key <= "z":
                                 ch = key.upper()
                             if len(text) < max_len:
                                 text += ch
-                                dirty = True
+                                text_dirty = True
                 touch_down = None
                 release_count = 0
                 max_d2 = 0
@@ -397,6 +406,10 @@ def run_keyboard(screen, touch, boot, title, text, max_len=64):
         if dirty:
             rects = draw_keyboard(screen, title, text, mode, shift)
             dirty = False
+            text_dirty = False
+        elif text_dirty:
+            update_keyboard_text(screen, text)
+            text_dirty = False
         time.sleep_ms(30)
 
 

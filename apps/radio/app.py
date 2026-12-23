@@ -713,6 +713,61 @@ def draw_radio(screen, stations, scroll, playing, status, warn, volume):
     screen.show()
 
 
+def update_radio_status(screen, playing, status, warn):
+    """Redraw only the status line."""
+    screen.fill_rect(55, 46, 356, 22, BG)
+    if status:
+        screen.center_text(_clip(screen, status, 340), 48,
+                           WARN if warn else (ACCENT if playing is not None
+                                              else MUTED), 2)
+    screen.show()
+
+
+def update_radio_volume(screen, volume):
+    """Redraw only the volume text."""
+    screen.fill_rect(140, 244, 186, 24, BG)
+    screen.center_text("VOL %d%%" % volume, 250, TEXT, 2)
+    screen.show()
+
+
+def _draw_station_row(screen, idx, station, y, playing):
+    screen.fill_rect(63, y - 1, 340, ROW_H + 2, BG)
+    color = ACCENT if idx == playing else LINE
+    screen.rect(64, y, 338, ROW_H, color, 2)
+    name = _clip(screen, station["name"], 205)
+    screen.text(name, 78, y + 12, TEXT if idx == playing else MUTED, None, 2)
+    if idx == playing:
+        screen.text_right("ON", 390, y + 12, ACCENT, None, 2)
+    else:
+        screen.text_right("TAP", 390, y + 12, MUTED, None, 2)
+
+
+def update_radio_rows(screen, stations, scroll, old_playing, new_playing):
+    """Redraw only the rows whose playing state changed."""
+    redraw = []
+    for idx in (old_playing, new_playing):
+        if idx is None:
+            continue
+        if scroll <= idx < scroll + VISIBLE and idx not in redraw:
+            redraw.append(idx)
+    for idx in redraw:
+        y = ROW_TOP + (idx - scroll) * ROW_STEP
+        _draw_station_row(screen, idx, stations[idx], y, new_playing)
+    screen.show()
+
+
+def update_radio_list(screen, stations, scroll, playing):
+    """Redraw only the station list area after a scroll."""
+    screen.fill_rect(60, ROW_TOP - 2, 346, VISIBLE * ROW_STEP + 4, BG)
+    for row in range(VISIBLE):
+        idx = scroll + row
+        if idx >= len(stations):
+            break
+        _draw_station_row(screen, idx, stations[idx],
+                          ROW_TOP + row * ROW_STEP, playing)
+    screen.show()
+
+
 def _stop_stream(conn):
     if conn is not None:
         dec = conn.get("decoder")
@@ -769,12 +824,14 @@ def main():
                     print("[radio] stream error:", e)
                     data = b""
             if data == b"":
+                old_playing = playing
                 _stop_stream(conn)
                 conn = None
                 playing = None
                 status = "STREAM ENDED"
                 warn = False
-                dirty = True
+                update_radio_rows(screen, stations, scroll, old_playing, None)
+                update_radio_status(screen, None, status, warn)
             elif data:
                 if conn.get("kind") == "raw":
                     pcm = _convert_chunk(data, conn["state"])
@@ -782,24 +839,30 @@ def main():
                 else:
                     pcm, derr = _decode_encoded(conn, data)
                 if derr is not None:
+                    old_playing = playing
                     _stop_stream(conn)
                     conn = None
                     playing = None
                     status = derr
                     warn = True
-                    dirty = True
+                    update_radio_rows(screen, stations, scroll,
+                                      old_playing, None)
+                    update_radio_status(screen, None, status, warn)
                 else:
                     if pcm:
                         speaker.write(pcm)
                     conn["last_data"] = now
             elif got_none:
                 if time.ticks_diff(now, conn["last_data"]) > 12000:
+                    old_playing = playing
                     _stop_stream(conn)
                     conn = None
                     playing = None
                     status = "STREAM TIMEOUT"
                     warn = True
-                    dirty = True
+                    update_radio_rows(screen, stations, scroll,
+                                      old_playing, None)
+                    update_radio_status(screen, None, status, warn)
 
         p = touch.read()
         if p is not None:
@@ -828,19 +891,22 @@ def main():
                         new_scroll = max_scroll
                     if new_scroll != scroll:
                         scroll = new_scroll
-                        dirty = True
+                        update_radio_list(screen, stations, scroll, playing)
         elif touching and time.ticks_diff(now, last_seen) >= 90:
             if not moved and max_d2 <= 20 * 20:
                 x = touch_down[0]
                 y = touch_down[1]
                 if _in_rect(BTN_STOP, x, y):
                     if playing is not None:
+                        old_playing = playing
                         _stop_stream(conn)
                         conn = None
                         playing = None
                         status = "STOPPED"
                         warn = False
-                        dirty = True
+                        update_radio_rows(screen, stations, scroll,
+                                          old_playing, None)
+                        update_radio_status(screen, None, status, warn)
                 elif _in_rect(BTN_VOL_DN, x, y) or _in_rect(BTN_VOL_UP, x, y):
                     if _in_rect(BTN_VOL_DN, x, y):
                         volume = max(0, volume - 5)
@@ -848,19 +914,23 @@ def main():
                         volume = min(100, volume + 5)
                     speaker.volume(volume)
                     _save_volume(cfg, volume)
-                    dirty = True
+                    update_radio_volume(screen, volume)
                 elif ROW_TOP <= y < ROW_TOP + VISIBLE * ROW_STEP:
                     row = (y - ROW_TOP) // ROW_STEP
                     idx = scroll + row
                     if 0 <= idx < len(stations):
                         if playing == idx:
+                            old_playing = playing
                             _stop_stream(conn)
                             conn = None
                             playing = None
                             status = "STOPPED"
                             warn = False
-                            dirty = True
+                            update_radio_rows(screen, stations, scroll,
+                                              old_playing, None)
+                            update_radio_status(screen, None, status, warn)
                         else:
+                            old_playing = playing
                             _stop_stream(conn)
                             conn = None
                             playing = None
@@ -872,12 +942,16 @@ def main():
                             if err is not None:
                                 status = err
                                 warn = True
-                                dirty = True
+                                update_radio_rows(screen, stations, scroll,
+                                                  old_playing, None)
+                                update_radio_status(screen, None, status, warn)
                             else:
                                 playing = idx
                                 status = "PLAYING " + stations[idx]["name"]
                                 warn = False
-                                dirty = True
+                                update_radio_rows(screen, stations, scroll,
+                                                  None, idx)
+                                update_radio_status(screen, idx, status, warn)
             touching = False
             touch_down = None
             max_d2 = 0

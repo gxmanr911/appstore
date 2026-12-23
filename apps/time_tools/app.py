@@ -252,6 +252,36 @@ def update_sw_time(screen, sw_ms):
     screen.show()
 
 
+def update_timer_set(screen, left_ms, message):
+    """Redraw only the timer digits and message after MIN/SEC change."""
+    screen.fill_rect(63, 90, 340, 44, BG)
+    screen.center_text(_fmt_mmss(left_ms), 96, ACCENT, 5, cx=233)
+    screen.fill_rect(60, 138, 346, 20, BG)
+    if message:
+        screen.center_text(message, 142, MUTED, 2)
+    screen.show()
+
+
+def update_alarm_view(screen, alarms, index, message):
+    """Redraw only alarm time, index, ON/OFF and message."""
+    hh, mm, on = alarms[index]
+    a_text = "%02d:%02d" % (int(hh), int(mm))
+    screen.fill_rect(63, 148, 340, 46, BG)
+    screen.center_text(a_text, 156, ACCENT if on else MUTED, 4, cx=233)
+    screen.fill_rect(180, 184, 106, 22, BG)
+    screen.center_text("%d/3" % (index + 1), 188, MUTED, 2, cx=233)
+    screen.fill_rect(150, 329, 166, 52, BG)
+    border = ACCENT if on else LINE
+    screen.rect(A_TOGGLE[0], A_TOGGLE[1], A_TOGGLE[2], A_TOGGLE[3],
+                border, 2)
+    screen.center_text("ON" if on else "OFF", A_TOGGLE[1] + 15, border, 2,
+                       cx=233)
+    screen.fill_rect(60, 118, 346, 20, BG)
+    if message:
+        screen.center_text(message, 122, MUTED, 2)
+    screen.show()
+
+
 def draw_sw(screen, tab, sw_ms, running, laps, message):
     screen.clear(BG)
     screen.center_text("TIME TOOLS", 18, ACCENT, 3)
@@ -509,40 +539,45 @@ def main():
                                 timer_left_ms = 99 * 60000
                             timer_done = False
                             message = ""
-                            dirty = True
+                            update_timer_set(screen, timer_left_ms, message)
                 elif tab == 1:
                     if _in_rect(A_PREV, tx, ty):
                         alarm_index = (alarm_index - 1) % 3
                         message = ""
-                        dirty = True
+                        update_alarm_view(screen, alarms, alarm_index, message)
                     elif _in_rect(A_NEXT, tx, ty):
                         alarm_index = (alarm_index + 1) % 3
                         message = ""
-                        dirty = True
+                        update_alarm_view(screen, alarms, alarm_index, message)
                     else:
                         alarm = alarms[alarm_index]
                         if _in_rect(A_H_P, tx, ty):
                             alarm[0] = (int(alarm[0]) + 1) % 24
                             save_alarms()
-                            dirty = True
+                            update_alarm_view(screen, alarms, alarm_index,
+                                              message)
                         elif _in_rect(A_H_M, tx, ty):
                             alarm[0] = (int(alarm[0]) - 1) % 24
                             save_alarms()
-                            dirty = True
+                            update_alarm_view(screen, alarms, alarm_index,
+                                              message)
                         elif _in_rect(A_M_P, tx, ty):
                             alarm[1] = (int(alarm[1]) + 5) % 60
                             save_alarms()
-                            dirty = True
+                            update_alarm_view(screen, alarms, alarm_index,
+                                              message)
                         elif _in_rect(A_M_M, tx, ty):
                             alarm[1] = (int(alarm[1]) - 5) % 60
                             save_alarms()
-                            dirty = True
+                            update_alarm_view(screen, alarms, alarm_index,
+                                              message)
                         elif _in_rect(A_TOGGLE, tx, ty):
                             alarm[2] = not bool(alarm[2])
                             save_alarms()
                             message = "ALARM %d ON" % (alarm_index + 1) \
                                 if alarm[2] else "ALARM %d OFF" % (alarm_index + 1)
-                            dirty = True
+                            update_alarm_view(screen, alarms, alarm_index,
+                                              message)
                 else:
                     if _in_rect(S_START, tx, ty):
                         if sw_running:

@@ -636,6 +636,17 @@ def draw_store(screen, apps, installed, page, message,
     screen.show()
 
 
+def update_store_message(screen, message, warn):
+    """Redraw only the store message line."""
+    screen.fill_rect(57, 380, 352, 22, BG)
+    if message:
+        screen.center_text(_clip(screen, message, 300), 384,
+                           WARN if warn else MUTED, 2)
+    else:
+        screen.center_text("SWIPE: PAGE  TAP: OPEN", 384, MUTED, 2)
+    screen.show()
+
+
 def draw_detail(screen, app, installed, detail, message, warn):
     screen.clear(BG)
     screen.center_text(_clip(screen, app["name"], 330), 28, ACCENT, 3)
@@ -802,8 +813,7 @@ def main():
                     if _in_rect(BTN_UPDATE_ALL, x, y):
                         message = "UPDATING ALL..."
                         warn = False
-                        draw_store(screen, apps, installed, page, message,
-                                   warn, len(sources))
+                        update_store_message(screen, message, False)
                         ensure_wifi()
                         updated, failed = update_all(
                             apps, installed, apps_root, local_hw)
@@ -816,7 +826,7 @@ def main():
                         else:
                             message = "ALL UP TO DATE"
                             warn = False
-                        dirty = True
+                        update_store_message(screen, message, warn)
                     else:
                         idx = _hit_app(x, y, page, len(apps))
                     if idx is not None:

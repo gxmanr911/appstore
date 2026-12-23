@@ -412,6 +412,53 @@ def draw_list(screen, feeds, feed_idx, articles, scroll, status, warn,
     screen.show()
 
 
+def redraw_list_area(screen, articles, scroll, status, warn):
+    """Redraw only the article rows after a scroll."""
+    screen.fill_rect(60, ROW_TOP - 2, 346, VISIBLE * ROW_STEP + 6, BG)
+    if not articles:
+        if status == "LOADING...":
+            screen.center_text("LOADING...", 176, ACCENT, 2)
+        else:
+            screen.center_text("NO ARTICLES", 160, MUTED, 2)
+            screen.center_text("TAP REFRESH", 186, MUTED, 2)
+    else:
+        max_scroll = max(0, len(articles) - VISIBLE)
+        if scroll > max_scroll:
+            scroll = max_scroll
+        if scroll < 0:
+            scroll = 0
+        for row in range(VISIBLE):
+            idx = scroll + row
+            if idx >= len(articles):
+                break
+            art = articles[idx]
+            y = ROW_TOP + row * ROW_STEP
+            screen.rect(64, y, 338, ROW_H, LINE, 2)
+            title = _clip(screen, art.get("title") or "UNTITLED", 316)
+            screen.text(title, 76, y + 12, TEXT, None, 2)
+    screen.show()
+
+
+def update_article_body(screen, lines, line_scroll):
+    """Redraw only the article text area after a scroll."""
+    screen.fill_rect(58, 96, 350, 264, BG)
+    if not lines:
+        screen.center_text("NO TEXT", 176, MUTED, 2)
+    else:
+        max_scroll = max(0, len(lines) - ART_VISIBLE)
+        if line_scroll > max_scroll:
+            line_scroll = max_scroll
+        if line_scroll < 0:
+            line_scroll = 0
+        for i in range(ART_VISIBLE):
+            idx = line_scroll + i
+            if idx >= len(lines):
+                break
+            screen.text(lines[idx], 66, ART_Y + i * ART_LINE_H,
+                        TEXT, None, 2)
+    screen.show()
+
+
 def draw_article(screen, article, feed_name, lines, line_scroll):
     screen.clear(BG)
     screen.center_text("ARTICLE", 14, ACCENT, 2)
@@ -770,7 +817,9 @@ def main():
                             new_scroll = max_scroll
                         if new_scroll != article_scroll:
                             article_scroll = new_scroll
-                            dirty = True
+                            if not dirty:
+                                update_article_body(screen, article_lines,
+                                                    article_scroll)
                     else:
                         arts = current_articles()
                         new_scroll = start_scroll - delta // ROW_STEP
@@ -781,7 +830,9 @@ def main():
                             new_scroll = max_scroll
                         if new_scroll != scroll:
                             scroll = new_scroll
-                            dirty = True
+                            if not dirty:
+                                redraw_list_area(screen, arts, scroll,
+                                                 status, warn)
         elif touching and time.ticks_diff(now, last_seen) >= 90:
             if not moved and max_d2 <= 20 * 20:
                 tx = touch_down[0]

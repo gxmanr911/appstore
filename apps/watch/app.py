@@ -229,15 +229,27 @@ def _weather_text(data, units):
     return temp_text, cond
 
 
-def draw_watch(screen, temp_text, cond, updated, local_secs):
+def _clock_texts(local_secs):
     if local_secs is None:
-        time_text = "--:--"
-        date_text = "NO CLOCK"
-    else:
-        y, mo, d, hh, mm, weekday = _clock_parts(local_secs)
-        time_text = _format_hm(local_secs)
-        date_text = "%s %02d %s %d" % (
-            DAYS[weekday], d, MONTHS[(mo - 1) % 12], y)
+        return "--:--", "NO CLOCK"
+    y, mo, d, hh, mm, weekday = _clock_parts(local_secs)
+    time_text = _format_hm(local_secs)
+    date_text = "%s %02d %s %d" % (
+        DAYS[weekday], d, MONTHS[(mo - 1) % 12], y)
+    return time_text, date_text
+
+
+def update_clock(screen, local_secs):
+    """Redraw only the big time and date when the minute changes."""
+    time_text, date_text = _clock_texts(local_secs)
+    screen.fill_rect(54, 76, 358, 132, BG)
+    screen.center_text(time_text, 82, ACCENT, 8)
+    screen.center_text(date_text, 178, TEXT, 3)
+    screen.show()
+
+
+def draw_watch(screen, temp_text, cond, updated, local_secs):
+    time_text, date_text = _clock_texts(local_secs)
     screen.clear(BG)
     screen.center_text("WATCH", 24, MUTED, 2)
     screen.center_text(time_text, 82, ACCENT, 8)
@@ -330,9 +342,13 @@ def main():
             minute = local_secs // 60
         else:
             minute = -1
+        clock_tick = False
         if minute != last_minute:
             last_minute = minute
-            dirty = True
+            if clock_base_secs is not None:
+                clock_tick = True
+            else:
+                dirty = True
 
         p = touch.read()
         if p is not None:
@@ -394,6 +410,8 @@ def main():
             temp_text, cond = _weather_text(data, units)
             draw_watch(screen, temp_text, cond, updated, now_local_secs())
             dirty = False
+        elif clock_tick:
+            update_clock(screen, now_local_secs())
 
         time.sleep_ms(100)
 

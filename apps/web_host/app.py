@@ -375,6 +375,16 @@ def draw_info(screen, state, pages, ip, error="", net_label="WIFI"):
     screen.show()
 
 
+def update_info_rows(screen, state, pages):
+    """Redraw only the request count and last request rows."""
+    for index in (4, 5):
+        top = 86 + index * 42
+        screen.fill_rect(62, top - 1, 342, 36, BG)
+    _draw_row(screen, 4, "REQUESTS", str(int(state.get("requests", 0))), TEXT)
+    _draw_row(screen, 5, "LAST", state.get("last", "--"), TEXT)
+    screen.show()
+
+
 def _blank_screen(screen):
     screen.clear(BG)
     screen.show()
@@ -423,7 +433,21 @@ def main():
     last_activity = time.ticks_ms()
     screen_on = True
     dirty = True
+    shown = False
     boot_down = None
+
+    def send_ble_status():
+        if bt is None:
+            return
+        try:
+            status_text = "OFF" if server is None else "ON"
+            if server is not None and ip:
+                status_text += " " + ip
+            status_text += " %d req %s" % (
+                int(state.get("requests", 0)), state.get("home_page", ""))
+            bt.set_control("status", status_text[:64])
+        except Exception:
+            pass
 
     while True:
         now = time.ticks_ms()
@@ -530,11 +554,16 @@ def main():
                 before = int(state.get("requests", 0))
                 handle_client(conn, state)
                 if int(state.get("requests", 0)) != before and screen_on:
-                    dirty = True
+                    if shown:
+                        update_info_rows(screen, state, pages)
+                        send_ble_status()
+                    else:
+                        dirty = True
 
         # Idle: turn the screen black until the next touch.
         if screen_on and time.ticks_diff(now, last_activity) >= IDLE_MS:
             screen_on = False
+            shown = False
             print("[web] screen off (idle)")
             try:
                 _blank_screen(screen)
@@ -555,16 +584,8 @@ def main():
                 except Exception:
                     pass
             draw_info(screen, state, pages, ip, error, net_label)
-            if bt is not None:
-                try:
-                    status_text = "OFF" if server is None else "ON"
-                    if server is not None and ip:
-                        status_text += " " + ip
-                    status_text += " %d req %s" % (
-                        int(state.get("requests", 0)), state.get("home_page", ""))
-                    bt.set_control("status", status_text[:64])
-                except Exception:
-                    pass
+            send_ble_status()
+            shown = True
             dirty = False
 
         time.sleep_ms(20)

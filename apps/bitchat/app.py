@@ -141,6 +141,42 @@ def draw_chat(screen, messages, connected, status):
     screen.show()
 
 
+def update_chat_status(screen, connected, status):
+    """Redraw only the link and status lines."""
+    screen.fill_rect(40, 40, 386, 44, BG)
+    if connected:
+        screen.center_text("BITCHAT LINK UP", 46, MUTED, 2)
+    else:
+        screen.center_text("WAITING FOR BITCHAT", 46, MUTED, 2)
+    if status:
+        screen.center_text(_clip(screen, status, 340), 68,
+                           WARN if "NO " in str(status) or "WAIT" in str(status)
+                           else MUTED, 2)
+    screen.show()
+
+
+def update_chat_messages(screen, messages):
+    """Redraw only the inside of the chat box."""
+    screen.fill_rect(60, 94, 346, 226, BG)
+    y = 104
+    if not messages:
+        screen.center_text("PUBLIC CHAT", 170, MUTED, 2)
+        screen.center_text("CHAT WITH BITCHAT APPS", 198, MUTED, 1)
+        screen.center_text("ON PHONES AND TABLETS", 214, MUTED, 1)
+    else:
+        for line in messages:
+            if y > 304:
+                break
+            parts = _wrap(screen, line, 322, 2, 2)
+            for part in parts:
+                if y > 304:
+                    break
+                screen.text(part, 74, y, TEXT, None, 2)
+                y += 20
+            y += 4
+    screen.show()
+
+
 def _make_identity(bt):
     raw = b""
     try:
@@ -228,6 +264,8 @@ def main():
     status = ""
     peers = {}
     dirty = True
+    msg_dirty = False
+    status_dirty = False
 
     bt = None
     ble_ok = False
@@ -323,25 +361,24 @@ def main():
         return sent > 0
 
     def send_text(text):
-        nonlocal status, dirty
+        nonlocal status, msg_dirty, status_dirty
         text = _clean_text(text, 100)
         if not text:
             return
         if bt is None or not ble_ok:
             status = "NO BLE"
-            dirty = True
+            status_dirty = True
             return
         if not clock_set():
             status = "WAIT FOR BITCHAT APP"
-            dirty = True
+            status_dirty = True
             return
         data = text.encode("utf-8")
         if len(data) > MAX_TEXT_BYTES:
             data = data[:MAX_TEXT_BYTES]
             text = data.decode("utf-8", "ignore")
         status = "SIGNING..."
-        dirty = True
-        draw_chat(screen, messages, bt.bitchat_connected(), status)
+        update_chat_status(screen, bt.bitchat_connected(), status)
         send_announce(force=True)
         frame = bp.sign_and_encode(
             expanded, bp.TYPE_MESSAGE, peer_id, now_ms(), data,
@@ -361,7 +398,8 @@ def main():
             bt.set_control("status", status)
         except Exception:
             pass
-        dirty = True
+        msg_dirty = True
+        status_dirty = True
 
     def handle_fragment(pkt):
         payload = pkt.get("payload") or b""
@@ -391,7 +429,7 @@ def main():
         return bp.decode_packet(inner)
 
     def handle_packet(pkt, depth=0):
-        nonlocal status, dirty
+        nonlocal status, msg_dirty, status_dirty
         if pkt is None:
             return
         ptype = pkt.get("type")
@@ -415,7 +453,7 @@ def main():
                 status = "PEER " + _clean_text(nick, 20)
                 print("[bitchat] peer:", nick, pid[:4].hex())
                 send_announce(force=True)
-            dirty = True
+            status_dirty = True
         elif ptype == bp.TYPE_MESSAGE:
             content = _clean_text(pkt.get("payload") or b"", 160)
             if not content:
@@ -425,13 +463,14 @@ def main():
                 name = "PEER-" + sender[:2].hex().upper()
             add_message(messages, name + ": " + content)
             status = "NEW MESSAGE"
-            dirty = True
+            msg_dirty = True
+            status_dirty = True
         elif ptype in (bp.TYPE_NOISE_HANDSHAKE, bp.TYPE_NOISE_ENCRYPTED):
             # Encrypted private messages are not supported.
             return
 
     def process_rx():
-        nonlocal dirty, status
+        nonlocal msg_dirty, status_dirty, status
         while len(rx_buf) > 0:
             first = rx_buf[0]
             if first not in (1, 2):
@@ -456,6 +495,8 @@ def main():
 
     # Initial draw before first loop.
     draw_chat(screen, messages, False, status)
+    msg_dirty = False
+    status_dirty = False
 
     touching = False
     touch_down = None
@@ -478,9 +519,7 @@ def main():
                         break
                     rx_buf.extend(chunk)
                 if len(rx_buf) > 0:
-                    before = len(messages)
                     process_rx()
-                    dirty = True
             except Exception as e:
                 print("[bitchat] rx failed:", e)
 
@@ -495,12 +534,11 @@ def main():
                     last_announce_send = None
                 else:
                     status = "LINK LOST"
-                dirty = True
+                status_dirty = True
             if connected and clock_set():
                 if (last_announce_send is None or
                         time.ticks_diff(now, last_announce_send) >= 1800):
                     send_announce()
-                    dirty = True
 
         p = touch.read()
         if p is not None:
@@ -525,7 +563,8 @@ def main():
                 elif _in_rect(BTN_CLEAR, x, y):
                     messages[:] = []
                     status = "CLEARED"
-                dirty = True
+                    msg_dirty = True
+                    status_dirty = True
             touching = False
             touch_down = None
             max_d2 = 0
@@ -555,11 +594,11 @@ def main():
                             bt.set_control("msg", "")
                         except Exception:
                             pass
-                        dirty = True
                     elif key == "clear":
                         messages[:] = []
                         status = "CLEARED"
-                        dirty = True
+                        msg_dirty = True
+                        status_dirty = True
             except Exception as e:
                 print("[bitchat] BLE poll failed:", e)
 
@@ -576,12 +615,23 @@ def main():
                 if held >= 40:
                     messages[:] = []
                     status = "CLEARED"
-                    dirty = True
+                    msg_dirty = True
+                    status_dirty = True
 
         if dirty:
             connected = bool(bt is not None and ble_ok and was_connected)
             draw_chat(screen, messages, connected, status)
             dirty = False
+            msg_dirty = False
+            status_dirty = False
+        else:
+            connected = bool(bt is not None and ble_ok and was_connected)
+            if msg_dirty:
+                update_chat_messages(screen, messages)
+                msg_dirty = False
+            if status_dirty:
+                update_chat_status(screen, connected, status)
+                status_dirty = False
 
         time.sleep_ms(15)
 

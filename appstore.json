@@ -42,16 +42,7 @@
         "hardware.py"
       ]
     },
-    {
-      "name": "Game Boy",
-      "folder": "gameboy",
-      "updated": "2026-12-22",
-      "description": "Handheld style game with touch and BLE controls.",
-      "files": [
-        "app.py",
-        "hardware.py"
-      ]
-    },
+    
     {
       "name": "Recorder",
       "folder": "recorder",
@@ -174,7 +165,7 @@
       "name": "Meowdoku",
       "folder": "meowdoku",
       "updated": "2026-12-22",
-      "description": "Cat logic puzzle with 4x4, 5x5 and 6x6 grids.",
+      "description": "Cat logic puzzle with 4x4 and 5x5 grids.",
       "files": [
         "app.py",
         "hardware.py",
