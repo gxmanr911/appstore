@@ -256,6 +256,75 @@ def _start_bluetooth():
         return None
 
 
+_HW_THEME_DEFAULTS = {
+    "bg": (0, 0, 0),
+    "card": (4, 8, 4),
+    "card_pressed": (10, 26, 10),
+    "border": (31, 122, 51),
+    "text": (51, 255, 102),
+    "muted": (31, 170, 68),
+    "accent": (0, 255, 102),
+    "accent_soft": (11, 61, 26),
+    "danger": (255, 51, 85),
+    "shadow": (0, 0, 0),
+    "white": (217, 255, 230),
+    "black": (0, 0, 0),
+}
+
+
+def _hw_rgb(value, default):
+    if isinstance(value, str):
+        text = value.strip()
+        if text.startswith("#"):
+            text = text[1:]
+        if len(text) == 6:
+            try:
+                return (int(text[0:2], 16), int(text[2:4], 16),
+                        int(text[4:6], 16))
+            except Exception:
+                return default
+        return default
+    if isinstance(value, (tuple, list)) and len(value) == 3:
+        return (int(value[0]), int(value[1]), int(value[2]))
+    return default
+
+
+def _ensure_hw_helpers(hw_mod):
+    """Add palette() and mix() to an older hardware.py module."""
+    if hasattr(hw_mod, "palette") and hasattr(hw_mod, "mix"):
+        return
+
+    def palette():
+        cfg = getattr(hw_mod, "config", None)
+        theme = getattr(cfg, "THEME", None)
+        if not isinstance(theme, dict):
+            theme = {}
+        out = {}
+        for key in _HW_THEME_DEFAULTS:
+            out[key] = _hw_rgb(theme.get(key), _HW_THEME_DEFAULTS[key])
+        return out
+
+    def mix(c1, c2, amount):
+        try:
+            amount = float(amount)
+        except Exception:
+            amount = 0.5
+        if amount < 0.0:
+            amount = 0.0
+        if amount > 1.0:
+            amount = 1.0
+        return (
+            int(c1[0] + (c2[0] - c1[0]) * amount + 0.5),
+            int(c1[1] + (c2[1] - c1[1]) * amount + 0.5),
+            int(c1[2] + (c2[2] - c1[2]) * amount + 0.5),
+        )
+
+    if not hasattr(hw_mod, "palette"):
+        hw_mod.palette = palette
+    if not hasattr(hw_mod, "mix"):
+        hw_mod.mix = mix
+
+
 def _find_app(apps, text):
     want = str(text or "").strip().lower()
     if not want:
@@ -350,6 +419,14 @@ def run_app(app):
     try:
         if app["path"] not in sys.path:
             sys.path.insert(0, app["path"])
+        # Load this app folder's hardware.py fresh. An older copy may miss
+        # palette() or mix(); add them here so the app still opens.
+        sys.modules.pop("hardware", None)
+        try:
+            hw_mod = __import__("hardware")
+            _ensure_hw_helpers(hw_mod)
+        except Exception as e:
+            print("[os] hardware preload failed:", e)
         exec(source, ns)
         main_fn = ns.get("main")
         if not callable(main_fn):
@@ -375,6 +452,7 @@ def run_app(app):
         while len(sys.path) > len(old_path):
             sys.path.pop()
         sys.modules.pop("app", None)
+        sys.modules.pop("hardware", None)
         ns = None
         gc.collect()
         _ble_home_controls(list_apps()[0])
