@@ -13,6 +13,7 @@ UI:
 """
 
 import gc
+import json
 import os
 import sys
 import time
@@ -994,6 +995,11 @@ class Launcher:
         nav_lock_until = 0
         while True:
             try:
+                try:
+                    import ble_bus
+                    _uart_poll(ble_bus.get_bt())
+                except Exception:
+                    pass
                 self.pending_app = _ble_poll_home(self.apps)
                 action = self.poll()
                 now_ms = time.ticks_ms()
@@ -1126,6 +1132,376 @@ class Launcher:
                 except Exception:
                     pass
             time.sleep_ms(config.TOUCH_POLL_MS)
+
+
+# ---------------------------------------------------------------------------
+# BLE UART manager protocol (phone app: file manager, apps, WiFi)
+# ---------------------------------------------------------------------------
+_uart_buf = bytearray()
+_PROTECTED_APPS = ("settings",)
+
+
+def _os_root_dir():
+    here = __file__.replace("\\", "/")
+    return here[:here.rfind("/")] if "/" in here else ""
+
+
+def _apps_fs_root():
+    root = _os_root_dir()
+    cands = []
+    if root:
+        cands.append(root + "/apps")
+    for d in config.APP_DIRS:
+        cands.append(str(d).rstrip("/"))
+    for cand in cands:
+        try:
+            st = os.stat(cand)
+            if st[0] & 0x4000:
+                return cand
+        except Exception:
+            pass
+    return cands[0] if cands else "apps"
+
+
+def _safe_app_rel(rel):
+    """Check a path relative to the apps folder. Return clean text or None."""
+    text = str(rel or "").strip().replace("\\", "/")
+    if not text or text.startswith("/") or len(text) > 160:
+        return None
+    parts = []
+    for part in text.split("/"):
+        if part in ("", ".", "..") or ":" in part:
+            return None
+        parts.append(part)
+    if not parts:
+        return None
+    return "/".join(parts)
+
+
+def _app_path(rel):
+    clean = _safe_app_rel(rel)
+    if clean is None:
+        return None
+    return _apps_fs_root() + "/" + clean
+
+
+def _mkdirs(path):
+    text = str(path)
+    pos = text.rfind("/")
+    if pos <= 0:
+        return
+    target = text[:pos]
+    cur = "/" if target.startswith("/") else ""
+    for part in target.lstrip("/").split("/"):
+        if not part:
+            continue
+        if cur and not cur.endswith("/"):
+            cur += "/"
+        cur += part
+        try:
+            os.mkdir(cur)
+        except OSError:
+            pass
+
+
+def _write_file_at(path, offset, data):
+    _mkdirs(path)
+    if offset == 0:
+        with open(path, "wb") as f:
+            f.write(data)
+        return
+    cur_size = -1
+    try:
+        with open(path, "rb") as f:
+            f.seek(0, 2)
+            cur_size = f.tell()
+    except Exception:
+        cur_size = -1
+    if offset == cur_size:
+        with open(path, "ab") as f:
+            f.write(data)
+        return
+    tmp_path = path + ".part"
+    try:
+        with open(path, "rb") as f:
+            old = f.read()
+    except Exception:
+        old = b""
+    out = bytearray(old)
+    if offset > len(out):
+        out.extend(b"\x00" * (offset - len(out)))
+    out[offset:offset + len(data)] = data
+    with open(tmp_path, "wb") as f:
+        f.write(out)
+    try:
+        os.rename(tmp_path, path)
+    except Exception:
+        with open(path, "wb") as f:
+            f.write(out)
+        try:
+            os.remove(tmp_path)
+        except Exception:
+            pass
+
+
+def _rm_tree(path):
+    try:
+        names = os.listdir(path)
+    except Exception:
+        names = None
+    if names is None:
+        try:
+            os.remove(path)
+            return True
+        except Exception:
+            return False
+    ok = True
+    for name in names:
+        if not _rm_tree(path + "/" + name):
+            ok = False
+    try:
+        os.rmdir(path)
+    except Exception:
+        ok = False
+    return ok
+
+
+def _uart_send(bt, text):
+    if bt is None:
+        return
+    data = str(text).encode() + b"\n"
+    i = 0
+    while i < len(data):
+        if not bt.send(data[i:i + 20]):
+            return
+        i += 20
+        time.sleep_ms(2)
+
+
+def _list_app_folders():
+    base = _apps_fs_root()
+    try:
+        names = os.listdir(base)
+    except Exception:
+        return []
+    out = []
+    for name in names:
+        if name.startswith(".") or name.startswith("__"):
+            continue
+        path = base + "/" + name
+        if _is_dir(path):
+            try:
+                f = open(path + "/" + config.APP_MODULE, "rb")
+                f.close()
+                out.append(name)
+            except Exception:
+                pass
+    # Simple insertion sort, MicroPython-friendly.
+    for i in range(1, len(out)):
+        item = out[i]
+        j = i - 1
+        while j >= 0 and out[j].lower() > item.lower():
+            out[j + 1] = out[j]
+            j -= 1
+        out[j + 1] = item
+    return out
+
+
+def _handle_wifi_cmd(ssid, password):
+    ssid = str(ssid or "").strip()
+    password = str(password or "")
+    if not ssid:
+        return "ERR NO SSID"
+    opts_path = (_os_root_dir() + "/options.json").replace("/./", "/")
+    if not _os_root_dir():
+        opts_path = "options.json"
+    try:
+        with open(opts_path, "r") as f:
+            opts = json.load(f)
+        if not isinstance(opts, dict):
+            opts = {}
+    except Exception:
+        opts = {}
+    wifi_sec = opts.get("wifi")
+    if not isinstance(wifi_sec, dict):
+        wifi_sec = {}
+    wifi_sec["enabled"] = True
+    wifi_sec["ssid"] = ssid
+    wifi_sec["password"] = password
+    opts["wifi"] = wifi_sec
+    try:
+        tmp = opts_path + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump(opts, f)
+        try:
+            os.rename(tmp, opts_path)
+        except Exception:
+            with open(opts_path, "w") as f:
+                json.dump(opts, f)
+            try:
+                os.remove(tmp)
+            except Exception:
+                pass
+        config.WIFI_ENABLED = True
+        config.WIFI_SSID = ssid
+        config.WIFI_PASSWORD = password
+    except Exception as e:
+        print("[os] wifi save failed:", e)
+        return "ERR SAVE"
+    try:
+        import network
+        sta = network.WLAN(network.STA_IF)
+        sta.active(True)
+        try:
+            sta.disconnect()
+        except Exception:
+            pass
+        sta.connect(ssid, password)
+        start = time.ticks_ms()
+        timeout = int(getattr(config, "WIFI_TIMEOUT_MS", 10000))
+        while not sta.isconnected():
+            if time.ticks_diff(time.ticks_ms(), start) >= timeout:
+                break
+            time.sleep_ms(200)
+        if sta.isconnected():
+            ip = sta.ifconfig()[0]
+            print("[os] wifi connected:", ip)
+            return "OK WIFI " + str(ip)
+    except Exception as e:
+        print("[os] wifi connect failed:", e)
+        return "ERR WIFI"
+    return "ERR WIFI TIMEOUT"
+
+
+def _uart_handle_line(bt, line_bytes):
+    try:
+        line = bytes(line_bytes).decode().strip()
+    except Exception:
+        return
+    if not line:
+        return
+    parts = line.split(" ", 3)
+    cmd = parts[0].upper()
+    if cmd == "PING":
+        _uart_send(bt, "PONG")
+        return
+    if cmd == "APPS":
+        folders = _list_app_folders()
+        _uart_send(bt, "APPS " + ",".join(folders))
+        return
+    if cmd == "OPEN" and len(parts) >= 2:
+        folder = parts[1]
+        try:
+            import ble_bus
+            ble_bus.request_open(folder)
+        except Exception:
+            pass
+        _uart_send(bt, "OK OPEN")
+        return
+    if cmd == "SIZE" and len(parts) >= 2:
+        path = _app_path(parts[1])
+        if path is None:
+            _uart_send(bt, "ERR BAD PATH")
+            return
+        try:
+            with open(path, "rb") as f:
+                size = len(f.read())
+            _uart_send(bt, "SIZE %d" % size)
+        except Exception:
+            _uart_send(bt, "ERR NOT FOUND")
+        return
+    if cmd == "GET" and len(parts) >= 3:
+        path = _app_path(parts[1])
+        if path is None:
+            _uart_send(bt, "ERR BAD PATH")
+            return
+        try:
+            offset = int(parts[2])
+            limit = int(parts[3]) if len(parts) >= 4 else 96
+            if limit < 1:
+                limit = 1
+            if limit > 192:
+                limit = 192
+            import ubinascii
+            with open(path, "rb") as f:
+                f.seek(offset)
+                data = f.read(limit)
+            b64 = ubinascii.b2a_base64(data).strip().decode()
+            _uart_send(bt, "DATA %d %d %s" % (offset, len(data), b64))
+        except Exception as e:
+            print("[os] uart get failed:", e)
+            _uart_send(bt, "ERR GET")
+        return
+    if cmd == "PUT" and len(parts) >= 4:
+        path = _app_path(parts[1])
+        if path is None:
+            _uart_send(bt, "ERR BAD PATH")
+            return
+        try:
+            offset = int(parts[2])
+            if offset < 0:
+                offset = 0
+            import ubinascii
+            data = ubinascii.a2b_base64(parts[3].encode())
+            _write_file_at(path, offset, data)
+            _uart_send(bt, "OK PUT")
+        except Exception as e:
+            print("[os] uart put failed:", e)
+            _uart_send(bt, "ERR PUT")
+        return
+    if cmd == "DEL" and len(parts) >= 2:
+        clean = _safe_app_rel(parts[1])
+        if clean is None:
+            _uart_send(bt, "ERR BAD PATH")
+            return
+        top = clean.split("/")[0]
+        if top in _PROTECTED_APPS:
+            _uart_send(bt, "ERR PROTECTED")
+            return
+        path = _app_path(clean)
+        try:
+            os.stat(path)
+        except Exception:
+            _uart_send(bt, "ERR NOT FOUND")
+            return
+        if _rm_tree(path):
+            _uart_send(bt, "OK DEL")
+        else:
+            _uart_send(bt, "ERR DEL")
+        return
+    if cmd == "WIFI":
+        rest = line[4:].lstrip(" ")
+        if "\t" in rest:
+            ssid, password = rest.split("\t", 1)
+        else:
+            ssid, password = rest, ""
+        _uart_send(bt, _handle_wifi_cmd(ssid, password))
+        return
+    _uart_send(bt, "ERR UNKNOWN")
+
+
+def _uart_poll(bt):
+    """Read bytes from BLE UART and run line commands."""
+    global _uart_buf
+    if bt is None:
+        return
+    rx = getattr(bt, "_received", None)
+    if not rx:
+        return
+    while rx:
+        try:
+            data = bytes(rx.pop(0))
+        except Exception:
+            break
+        for byte in data:
+            if byte == 10:
+                line = _uart_buf
+                _uart_buf = bytearray()
+                if line:
+                    _uart_handle_line(bt, line)
+            elif byte != 13:
+                if len(_uart_buf) < 900:
+                    _uart_buf.append(byte)
 
 
 def _connect_wifi():

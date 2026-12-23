@@ -223,13 +223,13 @@ def update_star(screen, pulse):
 
 
 def update_countdown(screen, text):
-    screen.fill_rect(70, 56, 326, 22, BG)
+    screen.fill_rect(100, 56, 266, 20, BG)
     screen.center_text(text, 58, ACCENT, 2)
 
 
 def update_mode_label(screen, text):
-    screen.fill_rect(176, 408, 114, 16, GROUND)
-    screen.center_text(text, 412, BG, 1)
+    screen.fill_rect(160, 408, 146, 22, GROUND)
+    screen.center_text(text, 412, BG, 2)
 
 
 def _circle_half(y):
@@ -244,20 +244,21 @@ def draw_scene(screen, countdown):
     """Draw the static scene and first frame parts one time."""
     screen.clear(BG)
 
-    # Ground snow.
-    for y in range(404, 438):
+    # Ground snow. Use 2-pixel rows at even y so the display driver does
+    # not expand odd 1-pixel boxes out of place.
+    for y in range(404, 438, 2):
         half = _circle_half(y) - 6
         if half > 0:
-            screen.fill_rect(CX - half, y, half * 2, 1, GROUND)
+            screen.fill_rect(CX - half, y, half * 2, 2, GROUND)
 
-    # Tree tiers as horizontal rows.
+    # Tree tiers as horizontal rows (even y, 2-pixel rows).
     for apex, base, max_half, color in TIERS:
         span = base - apex
         y = apex
         while y <= base:
             half = (y - apex) * max_half // span
-            screen.fill_rect(CX - half, y, half * 2 + 1, 1, color)
-            y += 1
+            screen.fill_rect(CX - half, y, half * 2 + 2, 2, color)
+            y += 2
 
     # Trunk.
     screen.fill_rect(CX - 13, 382, 26, 24, TRUNK)
@@ -275,9 +276,9 @@ def draw_scene(screen, countdown):
     screen.circle(STAR_X, STAR_Y, STAR_R, STAR_BASE, filled=True)
     update_star(screen, True)
 
-    # Top texts.
-    screen.center_text("BOOT: MODE  HOLD: EXIT", 12, MUTED, 1)
-    screen.center_text("MERRY CHRISTMAS", 30, TEXT, 2)
+    # Top texts (scale 2 only: scale 1 pixels smear on this driver).
+    screen.center_text("BOOT: MODE", 14, MUTED, 2)
+    screen.center_text("MERRY CHRISTMAS", 34, TEXT, 2)
     update_countdown(screen, countdown)
     update_mode_label(screen, LIGHT_MODES[0])
     screen.show()

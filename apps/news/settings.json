@@ -3,7 +3,7 @@
   "timeout_s": 10,
   "feeds": [
     {"name": "Hacker News", "url": "https://hnrss.org/frontpage"},
-    {"name": "NPR News", "url": "https://feeds.npr.org/1001/rss.xml"}
+    {"name": "NPR News", "url": "https://feeds.npr.org/1001/rss.xml"},
     {"name": "KLFY News","url": "https://www.klfy.com/feed/"}
   ]
 }
