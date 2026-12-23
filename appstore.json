@@ -219,6 +219,16 @@
         "app.py",
         "hardware.py"
       ]
+    },
+    {
+      "name": "Phone",
+      "folder": "phone",
+      "updated": "2026-12-22",
+      "description": "Ring your phone, torch, volume and media controls.",
+      "files": [
+        "app.py",
+        "hardware.py"
+      ]
     }
   ]
 }

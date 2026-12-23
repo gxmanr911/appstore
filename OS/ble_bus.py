@@ -7,11 +7,21 @@ and to pass BLEManager control events to the active app.
 bt = None
 events = []
 open_request = None
+hw = None
 
 
 def set_bt(obj):
     global bt
     bt = obj
+
+
+def set_hw(ns):
+    global hw
+    hw = ns
+
+
+def get_hw():
+    return hw
 
 
 def get_bt():

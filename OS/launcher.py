@@ -243,6 +243,7 @@ def _start_bluetooth():
             source = f.read()
         ns = {"__name__": "ble_hw", "__file__": path}
         exec(source, ns)
+        ble_bus.set_hw(ns)
         name = str(getattr(config, "BLUETOOTH_NAME", "ESP-OS") or "ESP-OS")
         bt = ns["Bluetooth"](name)
         if getattr(bt, "ble", None) is None:
@@ -995,11 +996,17 @@ class Launcher:
         nav_lock_until = 0
         while True:
             try:
+                found_board = False
                 try:
                     import ble_bus
-                    _uart_poll(ble_bus.get_bt())
+                    found_board = _uart_poll(ble_bus.get_bt())
                 except Exception:
                     pass
+                if found_board:
+                    if self.dimmed:
+                        self.wake_from_dim()
+                    else:
+                        self.draw()
                 self.pending_app = _ble_poll_home(self.apps)
                 action = self.poll()
                 now_ms = time.ticks_ms()
@@ -1373,18 +1380,83 @@ def _handle_wifi_cmd(ssid, password):
     return "ERR WIFI TIMEOUT"
 
 
+def _handle_find_cmd(bt):
+    """Phone asked to find the board: beep and flash the screen."""
+    _uart_send(bt, "OK FIND")
+    print("[os] find board")
+    spk = None
+    try:
+        import ble_bus
+        ns = ble_bus.get_hw()
+        if ns is not None:
+            spk = ns["Speaker"](volume=90)
+    except Exception as e:
+        print("[os] find speaker failed:", e)
+        spk = None
+    try:
+        p = _palette()
+        ready = False
+        try:
+            ready = display.ready()
+        except Exception:
+            ready = False
+        for _ in range(5):
+            if ready:
+                try:
+                    display.fill(p["accent"])
+                    display.refresh()
+                except Exception:
+                    ready = False
+            time.sleep_ms(120)
+            if spk is not None:
+                try:
+                    spk.tone(1320, 160)
+                except Exception:
+                    pass
+            if ready:
+                try:
+                    display.fill(p["bg"])
+                    display.refresh()
+                except Exception:
+                    ready = False
+            time.sleep_ms(90)
+            if spk is not None:
+                try:
+                    spk.tone(880, 160)
+                except Exception:
+                    pass
+    except Exception as e:
+        print("[os] find failed:", e)
+    finally:
+        if spk is not None:
+            try:
+                spk.close()
+            except Exception:
+                pass
+        try:
+            if display.ready():
+                p = _palette()
+                display.fill(p["bg"])
+                display.refresh()
+        except Exception:
+            pass
+
+
 def _uart_handle_line(bt, line_bytes):
     try:
         line = bytes(line_bytes).decode().strip()
     except Exception:
-        return
+        return False
     if not line:
-        return
+        return False
     parts = line.split(" ", 3)
     cmd = parts[0].upper()
     if cmd == "PING":
         _uart_send(bt, "PONG")
-        return
+        return False
+    if cmd == "FIND":
+        _handle_find_cmd(bt)
+        return True
     if cmd == "APPS":
         folders = _list_app_folders()
         _uart_send(bt, "APPS " + ",".join(folders))
@@ -1484,13 +1556,14 @@ def _uart_handle_line(bt, line_bytes):
 
 
 def _uart_poll(bt):
-    """Read bytes from BLE UART and run line commands."""
+    """Read bytes from BLE UART and run line commands. True if FIND ran."""
     global _uart_buf
     if bt is None:
-        return
+        return False
     rx = getattr(bt, "_received", None)
     if not rx:
-        return
+        return False
+    found = False
     while rx:
         try:
             data = bytes(rx.pop(0))
@@ -1501,10 +1574,12 @@ def _uart_poll(bt):
                 line = _uart_buf
                 _uart_buf = bytearray()
                 if line:
-                    _uart_handle_line(bt, line)
+                    if _uart_handle_line(bt, line):
+                        found = True
             elif byte != 13:
                 if len(_uart_buf) < 900:
                     _uart_buf.append(byte)
+    return found
 
 
 def _connect_wifi():

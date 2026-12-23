@@ -1946,8 +1946,135 @@ def _http_get_once(url, timeout, headers):
     return status, head, body
 
 
-def http_get(url, timeout=10, headers=None):
-    """Fetch a URL and return the body as text, or None on error."""
+# ---------------------------------------------------------------------------
+# Phone internet bridge (board -> phone over BLE UART -> phone WiFi/data)
+# ---------------------------------------------------------------------------
+_net_req_id = 0
+_net_rx_buf = None
+
+
+def _bridge_bt():
+    """Return the shared BLE helper when a phone is connected."""
+    try:
+        import ble_bus
+        bt = ble_bus.get_bt()
+    except Exception:
+        return None
+    if bt is None or getattr(bt, "ble", None) is None:
+        return None
+    try:
+        if not bt.is_connected():
+            return None
+    except Exception:
+        pass
+    return bt
+
+
+def _bridge_send(bt, text):
+    data = str(text).encode() + b"\n"
+    i = 0
+    while i < len(data):
+        try:
+            if not bt.send(data[i:i + 20]):
+                return False
+        except Exception:
+            return False
+        i += 20
+        time.sleep_ms(2)
+    return True
+
+
+def _bridge_build(chunks, total):
+    out = bytearray()
+    pos = 0
+    while True:
+        if total >= 0 and pos >= total:
+            return bytes(out[:total])
+        piece = chunks.get(pos)
+        if piece is None:
+            return None
+        if len(piece) == 0:
+            return bytes(out[:total]) if total >= 0 else None
+        out.extend(piece)
+        pos += len(piece)
+
+
+def _bridge_get(url, wait_s=8, total_s=180):
+    """Fetch a URL through the phone app. Returns bytes or None.
+
+    The board sends "NET <id> <url>" over BLE UART. The phone fetches the
+    URL with its own WiFi or mobile data and sends back NETB chunks.
+    """
+    global _net_req_id, _net_rx_buf
+    bt = _bridge_bt()
+    if bt is None:
+        return None
+    if _net_rx_buf is None:
+        _net_rx_buf = bytearray()
+    _net_req_id += 1
+    rid = str(_net_req_id)
+    if not _bridge_send(bt, "NET " + rid + " " + str(url)):
+        return None
+    print("[hw] net via phone:", str(url)[:70])
+    start = time.ticks_ms()
+    first_ms = int(wait_s * 1000)
+    max_ms = int(total_s * 1000)
+    chunks = {}
+    total = -1
+    got_first = False
+    rx = getattr(bt, "_received", None)
+    while True:
+        if rx:
+            while rx:
+                try:
+                    piece = bytes(rx.pop(0))
+                except Exception:
+                    break
+                _net_rx_buf.extend(piece)
+            while True:
+                pos = _net_rx_buf.find(b"\n")
+                if pos < 0:
+                    break
+                line = bytes(_net_rx_buf[:pos]).decode().strip()
+                del _net_rx_buf[:pos + 1]
+                if not line:
+                    continue
+                parts = line.split(" ", 4)
+                if parts[0] == "NETB" and len(parts) >= 4 and parts[1] == rid:
+                    try:
+                        off = int(parts[2])
+                        tot = int(parts[3])
+                        b64 = parts[4] if len(parts) >= 5 else ""
+                        try:
+                            import ubinascii as _b64
+                        except Exception:
+                            import binascii as _b64
+                        raw = _b64.a2b_base64(b64.encode()) if b64 else b""
+                    except Exception:
+                        continue
+                    total = tot
+                    got_first = True
+                    if total == 0:
+                        return b""
+                    chunks[off] = raw
+                    built = _bridge_build(chunks, total)
+                    if built is not None:
+                        return built
+                elif parts[0] == "NETE" and len(parts) >= 2 and parts[1] == rid:
+                    print("[hw] net bridge error:", line[:80])
+                    return None
+        elapsed = time.ticks_diff(time.ticks_ms(), start)
+        if not got_first and elapsed >= first_ms:
+            print("[hw] net bridge timeout (no phone reply)")
+            return None
+        if elapsed >= max_ms:
+            print("[hw] net bridge timeout")
+            return None
+        time.sleep_ms(10)
+
+
+def _http_get_direct(url, timeout=10, headers=None):
+    """Fetch a URL with the board WiFi. Returns text or None."""
     current = str(url)
     for _ in range(4):
         res = _http_get_once(current, timeout, headers)
@@ -1984,8 +2111,29 @@ def http_get(url, timeout=10, headers=None):
     return None
 
 
-def http_get_bytes(url, timeout=10, headers=None):
-    """Fetch a URL and return the raw body bytes, or None on error."""
+def http_get(url, timeout=10, headers=None):
+    """Fetch a URL and return the body as text, or None on error.
+
+    Uses board WiFi first. If that fails, asks the phone app to fetch it
+    over Bluetooth (phone WiFi or mobile data).
+    """
+    text = _http_get_direct(url, timeout, headers)
+    if text is not None:
+        return text
+    data = _bridge_get(url)
+    if data is None:
+        return None
+    try:
+        return data.decode("utf-8")
+    except Exception:
+        try:
+            return data.decode()
+        except Exception:
+            return None
+
+
+def _http_get_bytes_direct(url, timeout=10, headers=None):
+    """Fetch a URL with the board WiFi. Returns bytes or None."""
     current = str(url)
     for _ in range(4):
         res = _http_get_once(current, timeout, headers)
@@ -2014,6 +2162,17 @@ def http_get_bytes(url, timeout=10, headers=None):
         return bytes(body)
     print("[hw] too many redirects")
     return None
+
+
+def http_get_bytes(url, timeout=10, headers=None):
+    """Fetch a URL and return the raw body bytes, or None on error.
+
+    Uses board WiFi first. If that fails, asks the phone app to fetch it.
+    """
+    data = _http_get_bytes_direct(url, timeout, headers)
+    if data is not None:
+        return data
+    return _bridge_get(url)
 
 
 def get_json(url, timeout=10, headers=None):
