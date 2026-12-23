@@ -908,6 +908,39 @@ def _list_os_files(owner, repo, ref, sub=""):
     return names
 
 
+def _list_repo_css(owner, repo, ref):
+    """List CSS theme files in the repo's root css/ folder."""
+    url = "https://api.github.com/repos/%s/%s/contents/css?ref=%s" % (
+        owner, repo, ref)
+    try:
+        text = hw.http_get(_fresh_url(url), timeout=15, headers={
+            "User-Agent": "esp-OS", "Accept": "application/vnd.github+json"})
+        data = json.loads(text)
+    except Exception as e:
+        print("[settings] CSS list failed:", e)
+        return None
+    names = []
+    if isinstance(data, dict) and "name" in data:
+        name = str(data["name"])
+        if name.lower().endswith(".css"):
+            names.append("css/" + name)
+    elif isinstance(data, list):
+        for item in data:
+            if not isinstance(item, dict):
+                continue
+            if item.get("type") not in (None, "file"):
+                continue
+            name = str(item.get("name") or "").strip()
+            if (not name or "/" in name or "\\" in name or
+                    name.startswith(".") or
+                    not name.lower().endswith(".css")):
+                continue
+            names.append("css/" + name)
+    if not names:
+        return None
+    return names
+
+
 def _reboot():
     """Restart the OS. Soft reset keeps the USB link up for Thonny."""
     try:
@@ -1215,6 +1248,9 @@ def update_os_from_github(root_dir):
     ref = sha if len(sha) >= 7 else branch
     base = "https://raw.githubusercontent.com/%s/%s/%s/" % (owner, repo, ref)
     names = _list_os_files(owner, repo, ref)
+    css_names = _list_repo_css(owner, repo, ref)
+    if css_names:
+        names = (list(names) if names else []) + css_names
     if not names:
         names = list(UPDATE_OS_FILES)
     changed = 0
@@ -1230,7 +1266,8 @@ def update_os_from_github(root_dir):
                     parts[1].startswith(".")):
                 continue
         checked += 1
-        data_bytes = hw.http_get_bytes(_fresh_url(base + "OS/" + name),
+        rel_url = name if name.startswith("css/") else ("OS/" + name)
+        data_bytes = hw.http_get_bytes(_fresh_url(base + rel_url),
                                        timeout=20)
         if data_bytes is None:
             print("[settings] OS file missing:", name)
