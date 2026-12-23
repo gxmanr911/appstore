@@ -173,6 +173,48 @@ def parse_reply(line):
     return None
 
 
+def _board_find(screen, bt):
+    """The phone asked to find the board: reply, beep and flash."""
+    if bt is not None:
+        try:
+            _send(bt, "OK FIND")
+        except Exception:
+            pass
+    spk = None
+    try:
+        speaker_cls = getattr(hw, "Speaker", None)
+        if speaker_cls is not None:
+            spk = speaker_cls(volume=90)
+    except Exception:
+        spk = None
+    try:
+        for _ in range(4):
+            screen.clear(ACCENT)
+            screen.show()
+            if spk is not None:
+                try:
+                    spk.tone(1320, 160)
+                except Exception:
+                    pass
+            time.sleep_ms(110)
+            screen.clear(BG)
+            screen.show()
+            time.sleep_ms(90)
+            if spk is not None:
+                try:
+                    spk.tone(880, 160)
+                except Exception:
+                    pass
+    except Exception as e:
+        print("[phone] board find failed:", e)
+    finally:
+        if spk is not None:
+            try:
+                spk.close()
+            except Exception:
+                pass
+
+
 def do_action(key, bt):
     """Send one command. Returns (status text, color) or None."""
     if bt is None:
@@ -230,12 +272,13 @@ def main():
     boot = hw.Button()
 
     bt = _get_bt()
-    link = bt is not None
-    if link:
-        status, status_color = "CONNECTED", ACCENT
+    if bt is not None:
+        status, status_color = "CHECKING PHONE...", MUTED
     else:
         status, status_color = "NO BLE LINK", WARN
-    print("[phone] start, link:", link)
+    # CONNECTED is shown only after the phone app answers a ping.
+    link = False
+    print("[phone] start, ble handle:", bt is not None)
 
     # Drop stale bytes from before the app opened.
     if bt is not None:
@@ -253,28 +296,55 @@ def main():
     last_seen = 0
     max_d2 = 0
     boot_down = None
+    now = time.ticks_ms()
+    last_ping = now - 3000
+    last_pong = now
 
     while True:
         now = time.ticks_ms()
         cur_bt = _get_bt()
-        cur_link = cur_bt is not None
-        if cur_link != link:
-            link = cur_link
-            if link:
-                status, status_color = "CONNECTED", ACCENT
-            else:
-                status, status_color = "NO BLE LINK", WARN
-            draw_status(screen, status, status_color)
-            screen.show()
 
-        if cur_bt is not None:
+        if cur_bt is None:
+            if link or status == "CHECKING PHONE...":
+                link = False
+                status, status_color = "NO BLE LINK", WARN
+                draw_status(screen, status, status_color)
+                screen.show()
+        else:
+            # Ping the phone app so CONNECTED is always true.
+            if time.ticks_diff(now, last_ping) >= 2000:
+                last_ping = now
+                try:
+                    _send(cur_bt, "PHONE PING")
+                except Exception:
+                    pass
             for line in _poll_lines(cur_bt):
+                up = line.upper()
+                if up.startswith("PHONE PONG"):
+                    last_pong = now
+                    if not link:
+                        link = True
+                        if status in ("NO BLE LINK", "CHECKING PHONE..."):
+                            status, status_color = "CONNECTED", ACCENT
+                            draw_status(screen, status, status_color)
+                            screen.show()
+                    continue
+                if up.strip() == "FIND":
+                    _board_find(screen, cur_bt)
+                    last_pong = time.ticks_ms()
+                    draw_ui(screen, status, status_color, None)
+                    continue
                 parsed = parse_reply(line)
                 if parsed is not None:
                     status, status_color = parsed
                     draw_status(screen, status, status_color)
                     screen.show()
                     print("[phone] reply:", line)
+            if link and time.ticks_diff(now, last_pong) >= 6000:
+                link = False
+                status, status_color = "NO BLE LINK", WARN
+                draw_status(screen, status, status_color)
+                screen.show()
 
         p = touch.read()
         if p is not None:
@@ -303,7 +373,7 @@ def main():
             ty = touch_down[1]
             if key is not None and max_d2 <= 20 * 20:
                 if _button_at(tx, ty) == key:
-                    result = do_action(key, cur_bt)
+                    result = do_action(key, cur_bt if link else None)
                     if result is not None:
                         status, status_color = result
             # Redraw all buttons to clear the pressed look.
@@ -324,7 +394,8 @@ def main():
                 held = time.ticks_diff(now, boot_down)
                 boot_down = None
                 if held >= 40:
-                    result = do_action("find", _get_bt())
+                    cur_bt = _get_bt()
+                    result = do_action("find", cur_bt if link else None)
                     if result is not None:
                         status, status_color = result
                         draw_status(screen, status, status_color)

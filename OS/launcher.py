@@ -999,7 +999,10 @@ class Launcher:
                 found_board = False
                 try:
                     import ble_bus
-                    found_board = _uart_poll(ble_bus.get_bt())
+                    bt_now = ble_bus.get_bt()
+                    if bt_now is not None:
+                        bt_now.ensure_advertise()
+                    found_board = _uart_poll(bt_now)
                 except Exception:
                     pass
                 if found_board:

@@ -959,6 +959,7 @@ class Bluetooth:
         self.bluetooth = None
         self.name_value = str(name)
         self._connections = set()
+        self._advertising = False
         self._received = []
         self._callback = None
         self._tx_handle = None
@@ -1197,15 +1198,20 @@ class Bluetooth:
             self.ble.gatts_write(self._slot_handles[i], b"")
         self._slot_index_for_key = {}
 
-    def refresh_controls(self):
-        """Disconnect phones so they reload changed control labels."""
+    def refresh_controls(self, disconnect=False):
+        """Push changed control labels. Keep live phone links by default."""
         if self.ble is None:
             return
         for conn in list(self._connections):
+            if not disconnect:
+                continue
             try:
                 self.ble.gap_disconnect(conn)
             except Exception:
-                pass
+                # Link is already gone. Drop the stale handle.
+                self._connections.discard(conn)
+        if not self._connections and not self._advertising:
+            self.advertise()
 
     def _write_slot_descriptor(self, index, kind, label, max_bytes=32):
         order = 20 + index
@@ -1480,14 +1486,23 @@ class Bluetooth:
 
     def _irq(self, event, data):
         if event == self._IRQ_CENTRAL_CONNECT:
-            conn_handle, _addr_type, _addr = data
+            try:
+                conn_handle = data[0]
+            except Exception:
+                return
             self._connections.add(conn_handle)
+            self._advertising = False
             print("[hw] bluetooth connected:", conn_handle)
         elif event == self._IRQ_CENTRAL_DISCONNECT:
-            conn_handle, _addr_type, _addr = data
-            self._connections.discard(conn_handle)
+            try:
+                conn_handle = data[0]
+            except Exception:
+                conn_handle = None
+            if conn_handle is not None:
+                self._connections.discard(conn_handle)
             print("[hw] bluetooth disconnected:", conn_handle)
             if self.ble is not None:
+                self._advertising = False
                 self.advertise()
         elif event == self._IRQ_GATTS_WRITE:
             conn_handle, attr_handle = data
@@ -1637,6 +1652,7 @@ class Bluetooth:
                 except TypeError:
                     self.ble.gap_advertise(
                         int(interval_us), adv_data=self._legacy_payload)
+            self._advertising = True
             return True
         except Exception as e:
             print("[hw] bluetooth advertise failed:", e)
@@ -1648,9 +1664,18 @@ class Bluetooth:
             return False
         try:
             self.ble.gap_advertise(None)
+            self._advertising = False
             return True
         except Exception:
             return False
+
+    def ensure_advertise(self):
+        """Restart advertising when no phone is connected."""
+        if self.ble is None or self._payload is None:
+            return False
+        if self._connections or self._advertising:
+            return False
+        return self.advertise()
 
     def address(self):
         """Return the BLE MAC address as a hex string."""
