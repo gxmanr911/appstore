@@ -1598,6 +1598,28 @@ class Bluetooth:
         """Number of connected BLE devices."""
         return len(self._connections)
 
+    def address(self):
+        """Return the BLE device address as AA:BB:CC:DD:EE:FF, or ""."""
+        if self.ble is None:
+            return ""
+        try:
+            mac = self.ble.config("mac")
+        except Exception:
+            try:
+                mac = self.ble.config(b"mac")
+            except Exception:
+                return ""
+        if isinstance(mac, (tuple, list)):
+            if not mac:
+                return ""
+            mac = mac[-1]
+        try:
+            if len(mac) != 6:
+                return ""
+            return ":".join("%02X" % int(b) for b in mac)
+        except Exception:
+            return ""
+
     def advertise(self, interval_us=20000):
         """Start advertising. Set advertise=False at creation to skip."""
         if self.ble is None or self._payload is None:

@@ -516,7 +516,7 @@ def set_wifi_credentials(opts, ssid, password):
         pass
 
 
-def draw_bluetooth(screen, bt_on, name, status, connections):
+def draw_bluetooth(screen, bt_on, name, status, connections, address="--"):
     _draw_header(screen, "BLUETOOTH")
     _draw_value_row(screen, 0, "BLUETOOTH", "ON" if bt_on else "OFF",
                     ACCENT if bt_on else MUTED)
@@ -524,10 +524,37 @@ def draw_bluetooth(screen, bt_on, name, status, connections):
     active = bt_on and status not in ("OFF", "UNAVAILABLE", "ERROR")
     _draw_value_row(screen, 2, "STATUS", status, TEXT if active else MUTED)
     _draw_value_row(screen, 3, "DEVICES", str(int(connections)), TEXT)
-    screen.center_text("BLEMANAGER: CONTROLS", 300, MUTED, 2)
-    screen.center_text("TAP NAME TO EDIT", 324, MUTED, 2)
+    addr_text = str(address) if address else "--"
+    _draw_value_row(screen, 4, "ADDRESS", addr_text,
+                    TEXT if addr_text not in ("--", "") else MUTED)
+    screen.center_text("BLEMANAGER: CONTROLS", 314, MUTED, 2)
+    screen.center_text("TAP NAME TO EDIT", 338, MUTED, 2)
     _draw_footer(screen)
     screen.show()
+
+
+def bluetooth_address(bt):
+    """Return the BLE device address, or -- when Bluetooth is off."""
+    if bt is None:
+        return "--"
+    try:
+        if hasattr(bt, "address"):
+            addr = bt.address()
+            if addr:
+                return str(addr).upper()
+    except Exception:
+        pass
+    try:
+        ble = getattr(bt, "ble", None)
+        if ble is not None:
+            mac = ble.config("mac")
+            if isinstance(mac, (tuple, list)):
+                mac = mac[-1] if mac else None
+            if mac and len(mac) == 6:
+                return ":".join("%02X" % int(b) for b in mac)
+    except Exception:
+        pass
+    return "--"
 
 
 def bluetooth_status(bt_on, bt):
@@ -1986,7 +2013,8 @@ def main():
                              bool(password))
             elif page == 2:
                 status, count = bluetooth_status(bt_on, bt)
-                draw_bluetooth(screen, bt_on, bt_name, status, count)
+                addr = bluetooth_address(bt) if bt_on else "--"
+                draw_bluetooth(screen, bt_on, bt_name, status, count, addr)
             elif page == 3:
                 ap_ip = ""
                 ap_clients = 0
