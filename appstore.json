@@ -169,6 +169,17 @@
         "hardware.py",
         "settings.json"
       ]
+    },
+    {
+      "name": "Meowdoku",
+      "folder": "meowdoku",
+      "updated": "2026-12-22",
+      "description": "Cat logic puzzle with 4x4, 5x5 and 6x6 grids.",
+      "files": [
+        "app.py",
+        "hardware.py",
+        "settings.json"
+      ]
     }
   ]
 }
