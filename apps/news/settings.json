@@ -1,0 +1,9 @@
+{
+  "max_articles": 20,
+  "timeout_s": 10,
+  "feeds": [
+    {"name": "BBC News", "url": "https://feeds.bbci.co.uk/news/rss.xml"},
+    {"name": "Hacker News", "url": "https://hnrss.org/frontpage"},
+    {"name": "NPR News", "url": "https://feeds.npr.org/1001/rss.xml"}
+  ]
+}

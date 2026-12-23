@@ -6,105 +6,169 @@
       "folder": "2048",
       "updated": "2026-12-22",
       "description": "Slide and join number tiles.",
-      "files": ["app.py", "hardware.py"]
+      "files": [
+        "app.py",
+        "hardware.py"
+      ]
     },
     {
       "name": "BitChat",
       "folder": "bitchat",
       "updated": "2026-12-22",
       "description": "Chat over Bluetooth with nearby devices.",
-      "files": ["app.py", "hardware.py", "bitproto.py"]
+      "files": [
+        "app.py",
+        "hardware.py",
+        "bitproto.py"
+      ]
     },
     {
       "name": "Blackjack",
       "folder": "blackjack",
       "updated": "2026-12-22",
       "description": "Play Blackjack against the dealer.",
-      "files": ["app.py", "hardware.py"]
+      "files": [
+        "app.py",
+        "hardware.py"
+      ]
     },
     {
       "name": "D&D Wiki",
       "folder": "dnd_wiki",
       "updated": "2026-12-22",
       "description": "Look up D&D spells, monsters, classes and races.",
-      "files": ["app.py", "hardware.py"]
+      "files": [
+        "app.py",
+        "hardware.py"
+      ]
     },
     {
       "name": "Game Boy",
       "folder": "gameboy",
       "updated": "2026-12-22",
       "description": "Handheld style game with touch and BLE controls.",
-      "files": ["app.py", "hardware.py"]
+      "files": [
+        "app.py",
+        "hardware.py"
+      ]
     },
     {
       "name": "Recorder",
       "folder": "recorder",
       "updated": "2026-12-22",
       "description": "Record voice clips and play them back.",
-      "files": ["app.py", "hardware.py"]
+      "files": [
+        "app.py",
+        "hardware.py"
+      ]
     },
     {
       "name": "Roku Remote",
       "folder": "roku",
       "updated": "2026-12-22",
       "description": "Control Roku devices on your WiFi.",
-      "files": ["app.py", "hardware.py", "settings.json"]
+      "files": [
+        "app.py",
+        "hardware.py",
+        "settings.json"
+      ]
     },
     {
       "name": "Time Tools",
       "folder": "time_tools",
       "updated": "2026-12-22",
       "description": "Timer, alarms and stopwatch in one app.",
-      "files": ["app.py", "hardware.py", "settings.json"]
+      "files": [
+        "app.py",
+        "hardware.py",
+        "settings.json"
+      ]
     },
     {
       "name": "Watch",
       "folder": "watch",
       "updated": "2026-12-22",
       "description": "Clock, date and weather on one screen.",
-      "files": ["app.py", "hardware.py", "settings.json"]
+      "files": [
+        "app.py",
+        "hardware.py",
+        "settings.json"
+      ]
     },
     {
       "name": "App Store",
       "folder": "appstore",
       "updated": "2026-12-22",
       "description": "Install, update and remove apps.",
-      "files": ["app.py", "hardware.py", "settings.json"]
+      "files": [
+        "app.py",
+        "hardware.py",
+        "settings.json"
+      ]
     },
     {
       "name": "Device Info",
       "folder": "device_info",
       "updated": "2026-12-22",
       "description": "Show board, memory, WiFi and Bluetooth details.",
-      "files": ["app.py", "hardware.py"]
+      "files": [
+        "app.py",
+        "hardware.py"
+      ]
     },
     {
       "name": "Radio",
       "folder": "radio",
       "updated": "2026-12-22",
       "description": "Play internet radio streams.",
-      "files": ["app.py", "hardware.py", "settings.json"]
+      "files": [
+        "app.py",
+        "hardware.py",
+        "settings.json"
+      ]
     },
     {
       "name": "Settings",
       "folder": "settings",
       "updated": "2026-12-22",
       "description": "Change display, touch, WiFi and Bluetooth settings.",
-      "files": ["app.py", "hardware.py"]
+      "files": [
+        "app.py",
+        "hardware.py"
+      ]
     },
     {
       "name": "Weather",
       "folder": "weather",
       "updated": "2026-12-22",
       "description": "Show current weather and forecast.",
-      "files": ["app.py", "hardware.py", "settings.json"]
+      "files": [
+        "app.py",
+        "hardware.py",
+        "settings.json"
+      ]
     },
     {
       "name": "Web Host",
       "folder": "web_host",
       "updated": "2026-12-22",
       "description": "Host web pages from the board.",
-      "files": ["app.py", "hardware.py", "site/index.html"]
+      "files": [
+        "app.py",
+        "hardware.py",
+        "site/index.html"
+      ]
+    },
+    {
+      "name": "News",
+      "folder": "news",
+      "updated": "2026-12-22",
+      "description": "Read RSS news feeds with BLE feed controls.",
+      "files": [
+        "app.py",
+        "hardware.py",
+        "settings.json"
+      ]
     }
   ]
 }
