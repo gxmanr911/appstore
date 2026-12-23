@@ -14,7 +14,8 @@ Pages:
 Controls:
   Tap a row      - change the value (left half lowers, right half raises)
   Tap UPDATE     - pull the newest OS files from OS/ in the GitHub repo
-                   (UPDATE page only; the device reboots after an update)
+                   and update all installed apps from the App Store repo
+                   (UPDATE page only; the device reboots after an OS update)
   BOOT button    - switch page (DISPLAY / NETWORK / BLUETOOTH / HOTSPOT / UPDATE)
   Hold BOOT      - exit back to the app list
 
@@ -22,6 +23,7 @@ Changes apply at once and are saved to disk.
 """
 
 import json
+import os
 import sys
 import time
 
@@ -842,6 +844,263 @@ def _merge_json(local, remote):
     return local
 
 
+UPDATE_APPS_FALLBACK = [{"repo": "gxmanr911/appstore", "branch": "main"}]
+
+
+def _url_path(text):
+    return str(text).replace(" ", "%20")
+
+
+def _parse_repo_source(source):
+    """Return (owner, repo, branch, path) for a GitHub repo source."""
+    if not isinstance(source, dict):
+        return None
+    text = str(source.get("repo") or "").strip()
+    if not text:
+        return None
+    for prefix in ("https://", "http://"):
+        if text.startswith(prefix):
+            text = text[len(prefix):]
+    if text.startswith("github.com/"):
+        text = text[len("github.com/"):]
+    text = text.split("?")[0].split("#")[0].strip("/")
+    if text.endswith(".git"):
+        text = text[:-4]
+    parts = text.split("/")
+    if len(parts) < 2 or not parts[0] or not parts[1]:
+        return None
+    branch = str(source.get("branch") or "main")
+    path = str(source.get("path") or "").strip("/")
+    return parts[0], parts[1], branch, path
+
+
+def _github_sha(owner, repo, branch):
+    url = "https://api.github.com/repos/%s/%s/commits/%s" % (
+        owner, repo, _url_path(branch))
+    try:
+        text = hw.http_get(_fresh_url(url), timeout=10, headers={
+            "User-Agent": "esp-OS", "Accept": "application/vnd.github+json"})
+        sha = str((json.loads(text) or {}).get("sha", ""))
+        if len(sha) >= 7:
+            return sha
+    except Exception as e:
+        print("[settings] app commit lookup failed:", e)
+    return ""
+
+
+def _app_update_sources(root_dir):
+    """Read the App Store sources, or use the default repo."""
+    try:
+        with open(root_dir + "/apps/appstore/settings.json", "r") as f:
+            cfg = json.load(f)
+        sources = cfg.get("sources") or []
+        if isinstance(sources, dict):
+            sources = [sources]
+        out = [s for s in sources if isinstance(s, dict)]
+        if out:
+            return out
+    except Exception as e:
+        print("[settings] app sources fallback:", e)
+    return [dict(s) for s in UPDATE_APPS_FALLBACK]
+
+
+def _fetch_apps_manifest(source):
+    """Return a list of apps with file URLs, or None on error."""
+    parsed = _parse_repo_source(source)
+    if parsed is None:
+        return None
+    owner, repo, branch, path = parsed
+    sha = _github_sha(owner, repo, branch)
+    ref = sha if sha else branch
+    base = "https://raw.githubusercontent.com/%s/%s/%s/" % (
+        owner, repo, _url_path(ref))
+    if path:
+        base += _url_path(path) + "/"
+    murl = source.get("url")
+    if murl:
+        murl = str(murl)
+    else:
+        murl = base + "appstore.json"
+    print("[settings] apps manifest:", murl)
+    text = hw.http_get(_fresh_url(murl), timeout=15)
+    if text is None:
+        print("[settings] apps manifest failed")
+        return None
+    try:
+        data = json.loads(text)
+    except Exception as e:
+        print("[settings] apps manifest json failed:", e)
+        return None
+    apps_dir = ""
+    if isinstance(data, dict):
+        items = data.get("apps", [])
+        raw_dir = data.get("apps_dir") or data.get("apps_path") or ""
+        if raw_dir:
+            text_dir = str(raw_dir).strip("/")
+            if text_dir and ".." not in text_dir:
+                apps_dir = text_dir
+    elif isinstance(data, list):
+        items = data
+    else:
+        items = []
+    if not isinstance(items, list):
+        return []
+    pos = murl.rfind("/")
+    apps_base = murl[:pos + 1] if pos >= 0 else base
+    if apps_dir:
+        apps_base += _url_path(apps_dir) + "/"
+    apps = []
+    for item in items:
+        if isinstance(item, str):
+            item = {"folder": item}
+        if not isinstance(item, dict):
+            continue
+        folder = str(item.get("folder") or "").strip()
+        if (not folder or "/" in folder or "\\" in folder or
+                ".." in folder or folder.startswith(".")):
+            continue
+        files = item.get("files")
+        if files is None:
+            files = ["app.py"]
+        elif isinstance(files, str):
+            files = [files]
+        elif not isinstance(files, list):
+            files = []
+        entries = []
+        for entry in files:
+            if isinstance(entry, str):
+                rel = entry
+                furl = apps_base + _url_path(folder + "/" + rel)
+            elif isinstance(entry, dict):
+                rel = str(entry.get("path") or "")
+                furl = str(entry.get("url") or
+                           (apps_base + _url_path(folder + "/" + rel)))
+            else:
+                continue
+            rel = rel.replace("\\", "/").strip()
+            if (not rel or rel.startswith("/") or ".." in rel or
+                    "\\" in rel):
+                continue
+            entries.append((rel, furl))
+        if not entries:
+            entries.append(("app.py",
+                            apps_base + _url_path(folder + "/app.py")))
+        apps.append({"folder": folder, "files": entries})
+    return apps
+
+
+def _write_app_file(path, data):
+    pos = path.rfind("/")
+    if pos > 0:
+        cur = "/" if path.startswith("/") else ""
+        parts = path[:pos].lstrip("/").split("/") if cur else path[:pos].split("/")
+        for part in parts:
+            if not part:
+                continue
+            if cur and not cur.endswith("/"):
+                cur += "/"
+            cur += part
+            try:
+                os.mkdir(cur)
+            except OSError:
+                pass
+        tmp = path + ".tmp"
+        with open(tmp, "wb") as f:
+            f.write(data)
+        try:
+            os.rename(tmp, path)
+        except Exception:
+            with open(path, "wb") as f:
+                f.write(data)
+            try:
+                os.remove(tmp)
+            except Exception:
+                pass
+    else:
+        with open(path, "wb") as f:
+            f.write(data)
+
+
+def update_apps_from_github(root_dir):
+    """Update every installed app that has a changed file.
+
+    Returns (updated_count, failed_count).
+    """
+    apps_root = root_dir + "/apps"
+    updated = 0
+    failed = 0
+    checked = 0
+    seen = set()
+    for source in _app_update_sources(root_dir):
+        apps = _fetch_apps_manifest(source)
+        if not apps:
+            continue
+        for app in apps:
+            folder = app["folder"]
+            if folder in seen:
+                continue
+            seen.add(folder)
+            app_dir = apps_root + "/" + folder
+            try:
+                f = open(app_dir + "/app.py", "rb")
+                f.close()
+            except Exception:
+                continue  # Not installed, skip.
+            checked += 1
+            changed = False
+            ok = True
+            has_hw = False
+            for rel, url in app["files"]:
+                if rel.lower() == "hardware.py":
+                    has_hw = True
+                data = hw.http_get_bytes(_fresh_url(url), timeout=20)
+                if data is None:
+                    print("[settings] app fetch failed:", folder + "/" + rel)
+                    ok = False
+                    break
+                path = app_dir + "/" + rel
+                try:
+                    with open(path, "rb") as f:
+                        local = f.read()
+                except Exception:
+                    local = None
+                if local == data:
+                    continue
+                try:
+                    _write_app_file(path, data)
+                    changed = True
+                    print("[settings] app updated:", folder + "/" + rel)
+                except Exception as e:
+                    print("[settings] app write failed:", folder + "/" + rel, e)
+                    ok = False
+                    break
+            if ok and not has_hw:
+                try:
+                    with open(apps_root + "/appstore/hardware.py",
+                              "rb") as f:
+                        hw_data = f.read()
+                    hw_path = app_dir + "/hardware.py"
+                    try:
+                        with open(hw_path, "rb") as f:
+                            cur_hw = f.read()
+                    except Exception:
+                        cur_hw = None
+                    if cur_hw != hw_data:
+                        _write_app_file(hw_path, hw_data)
+                        changed = True
+                        print("[settings] app updated:", folder + "/hardware.py")
+                except Exception as e:
+                    print("[settings] app hardware copy failed:", folder, e)
+                    ok = False
+            if not ok:
+                failed += 1
+            elif changed:
+                updated += 1
+    print("[settings] apps update: checked", checked,
+          "updated", updated, "failed", failed)
+    return updated, failed
+
+
 def update_os_from_github(root_dir):
     """Pull the newest OS files from OS/ in the App Store repo.
 
@@ -933,10 +1192,20 @@ def update_os_from_github(root_dir):
         except Exception as e:
             print("[settings] OS write failed:", name, e)
             return False, "OS WRITE " + name
+    apps_updated, apps_failed = update_apps_from_github(root_dir)
     if checked == 0:
         return False, "OS: NO FILES"
     if changed:
-        return True, "OS UPDATED %d FILES - REBOOT" % changed
+        msg = "OS UPDATED %d FILES" % changed
+        if apps_updated:
+            msg += ", %d APPS" % apps_updated
+        if apps_failed:
+            msg += ", %d APPS FAIL" % apps_failed
+        return True, msg + " - REBOOT"
+    if apps_failed:
+        return False, "OS UP TO DATE, APPS FAIL %d" % apps_failed
+    if apps_updated:
+        return True, "OS UP TO DATE, %d APPS UPDATED" % apps_updated
     return True, "OS UP TO DATE"
 
 
@@ -1126,7 +1395,7 @@ def main():
             print("[settings] update wifi error:", e)
         screen.clear(BG)
         screen.center_text("OS UPDATE", 180, ACCENT, 3)
-        screen.center_text("CHECKING GITHUB...", 236, MUTED, 2)
+        screen.center_text("UPDATING OS + APPS...", 236, MUTED, 2)
         screen.show()
         ok, msg = update_os_from_github(_root_dir)
         _update_ok = ok
