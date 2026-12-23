@@ -1432,7 +1432,7 @@ def _uart_handle_line(bt, line_bytes):
             print("[os] uart get failed:", e)
             _uart_send(bt, "ERR GET")
         return
-    if cmd == "PUT" and len(parts) >= 4:
+    if cmd == "PUT" and len(parts) >= 3:
         path = _app_path(parts[1])
         if path is None:
             _uart_send(bt, "ERR BAD PATH")
@@ -1441,8 +1441,11 @@ def _uart_handle_line(bt, line_bytes):
             offset = int(parts[2])
             if offset < 0:
                 offset = 0
-            import ubinascii
-            data = ubinascii.a2b_base64(parts[3].encode())
+            if len(parts) >= 4 and parts[3]:
+                import ubinascii
+                data = ubinascii.a2b_base64(parts[3].encode())
+            else:
+                data = b""
             _write_file_at(path, offset, data)
             _uart_send(bt, "OK PUT")
         except Exception as e:

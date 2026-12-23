@@ -1,0 +1,18 @@
+/* Amber terminal theme for esp-OS.
+   Same keys as hacker.css. Values set here override config.json.
+*/
+
+:root {
+  --bg: #000000;
+  --card: #0a0600;
+  --card-pressed: #241400;
+  --border: #7a4a00;
+  --text: #ffb000;
+  --muted: #aa7000;
+  --accent: #ffcc00;
+  --accent-soft: #3d2400;
+  --danger: #ff4422;
+  --shadow: #000000;
+  --white: #ffe6b0;
+  --black: #000000;
+}

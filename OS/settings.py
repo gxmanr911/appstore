@@ -7,8 +7,9 @@ This file holds NO settings. Every setting lives in a JSON file:
                  and WiFi network settings.
   config.json  - settings the user can change:
                  rotation, brightness, touch flags, theme, layout, timing.
-  home.css     - optional CSS file with easy color overrides.
-                 Any color set here replaces the value in config.json.
+  css/         - folder with CSS color themes (for example hacker.css).
+                 config.json theme.css picks the active file. Any color
+                 set in it replaces the value in config.json.
 
 This module only loads those files and exposes their values as attributes
 (WIDTH, BRIGHTNESS, THEME, ...). The number of apps is NEVER configured
@@ -17,6 +18,7 @@ runtime (see launcher.py).
 """
 
 import json
+import os
 
 
 def _load(path):
@@ -64,7 +66,22 @@ _CSS_COLOR_KEYS = ("bg", "card", "card_pressed", "border", "text", "muted",
                    "accent", "accent_soft", "danger", "shadow", "white", "black")
 
 
-def _load_css_colors(path="home.css"):
+CSS_DIR = "css"
+DEFAULT_CSS = "hacker.css"
+
+
+def _css_name(value):
+    """Return a safe CSS file name."""
+    name = str(value or "").strip().replace("\\", "/")
+    if (not name or "/" in name or ".." in name or
+            name.startswith(".")):
+        return DEFAULT_CSS
+    if not name.lower().endswith(".css"):
+        name += ".css"
+    return name
+
+
+def _load_css_colors(path="css/hacker.css"):
     """Read optional home.css and return color overrides as RGB tuples."""
     try:
         with open(path, "r") as f:
@@ -199,7 +216,14 @@ THEME = {
     "hint": str(_th["hint"]),
     "show_icons": _bool(_th["show_icons"]),
 }
-_css_colors = _load_css_colors("home.css")
+CSS_NAME = _css_name(_th.get("css", DEFAULT_CSS))
+_css_colors = _load_css_colors(CSS_DIR + "/" + CSS_NAME)
+if not _css_colors and CSS_NAME != DEFAULT_CSS:
+    CSS_NAME = DEFAULT_CSS
+    _css_colors = _load_css_colors(CSS_DIR + "/" + CSS_NAME)
+if not _css_colors:
+    # Older boards kept the CSS file in the OS root.
+    _css_colors = _load_css_colors("home.css")
 for _k in _css_colors:
     THEME[_k] = _css_colors[_k]
 

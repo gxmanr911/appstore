@@ -10,6 +10,7 @@ Pages:
   BLUETOOTH - Bluetooth on/off, name, status, connected devices
   HOTSPOT - host your own WiFi network (name, password, status, clients)
   UPDATE - OS update info and UPDATE button
+  CSS - pick a CSS theme from the css/ folder (reboots to apply)
 
 Controls:
   Tap a row      - change the value (left half lowers, right half raises)
@@ -45,6 +46,7 @@ except Exception:
 
 CONFIG_PATH = _root_dir + "/config.json"
 OPTIONS_PATH = _root_dir + "/options.json"
+CSS_PATH = _root_dir + "/css"
 
 
 _PAL = hw.palette()
@@ -79,8 +81,8 @@ BTN_UPDATE = (143, 300, 180, 42)
 UPDATE_REPO = "gxmanr911/appstore"
 UPDATE_BRANCH = "main"
 UPDATE_OS_FILES = ("main.py", "launcher.py", "settings.py", "display.py",
-                   "touch.py", "png.py", "ble_bus.py", "home.css",
-                   "debug_hw.py")
+                   "touch.py", "png.py", "ble_bus.py",
+                   "css/hacker.css", "css/amber.css", "debug_hw.py")
 UPDATE_SKIP = ()
 _update_msg = ""
 _update_ok = True
@@ -251,6 +253,86 @@ def draw_update(screen):
     screen.center_text("UPDATE", BTN_UPDATE[1] + 14, ACCENT, 2, cx=233)
     screen.center_text("BOOT: PAGE   HOLD: EXIT", 386, MUTED, 2)
     screen.show()
+
+
+def _list_css_files():
+    try:
+        names = os.listdir(CSS_PATH)
+    except Exception:
+        return []
+    out = []
+    for name in names:
+        name = str(name)
+        if name.lower().endswith(".css") and not name.startswith("."):
+            out.append(name)
+    i = 1
+    while i < len(out):
+        j = i
+        while j > 0 and out[j - 1] > out[j]:
+            out[j - 1], out[j] = out[j], out[j - 1]
+            j -= 1
+        i += 1
+    return out
+
+
+def _css_current(cfg):
+    try:
+        name = str(cfg["theme"].get("css", "hacker.css") or "hacker.css")
+        if not name.lower().endswith(".css"):
+            name += ".css"
+        return name
+    except Exception:
+        return "hacker.css"
+
+
+def draw_css(screen, files, current, scroll):
+    _draw_header(screen, "CSS THEME")
+    if not files:
+        screen.center_text("NO CSS FILES IN css/", 160, MUTED, 2)
+        screen.center_text("ADD .css FILES THERE", 190, MUTED, 2)
+    else:
+        for slot in range(4):
+            idx = scroll + slot
+            if idx >= len(files):
+                break
+            name = files[idx]
+            active = (name == current)
+            label = name[:-4].upper() if name.lower().endswith(".css") else name.upper()
+            if len(label) > 8:
+                label = label[:8]
+            _draw_value_row(screen, slot, label,
+                            "ACTIVE" if active else "SELECT",
+                            ACCENT if active else MUTED)
+        if len(files) > 4:
+            pages = (len(files) + 3) // 4
+            page_no = scroll // 4 + 1
+            if page_no > pages:
+                page_no = pages
+            _draw_value_row(screen, 4, "MORE", "%d/%d" % (page_no, pages),
+                            ACCENT)
+        else:
+            _draw_value_row(screen, 4, "FILES", str(len(files)), TEXT)
+    screen.center_text("TAP: SELECT  BOOT: PAGE", 362, MUTED, 2)
+    screen.center_text("HOLD: EXIT", 386, MUTED, 2)
+    screen.show()
+
+
+def apply_css_theme(screen, cfg, name):
+    """Save the selected CSS file in config.json and reboot to apply it."""
+    if "theme" not in cfg or not isinstance(cfg["theme"], dict):
+        cfg["theme"] = {}
+    cfg["theme"]["css"] = name
+    if not _save_json(CONFIG_PATH, cfg):
+        return False
+    print("[settings] css theme set:", name)
+    screen.clear(BG)
+    screen.center_text("CSS THEME", 170, ACCENT, 3)
+    screen.center_text(_clip(screen, name, 330), 222, TEXT, 2)
+    screen.center_text("REBOOTING...", 270, MUTED, 2)
+    screen.show()
+    time.sleep_ms(1200)
+    _reboot()
+    return True
 
 
 def _tail_clip(screen, text, max_width):
@@ -785,10 +867,11 @@ def _update_owner_repo():
     return owner, repo, branch
 
 
-def _list_os_files(owner, repo, ref):
-    """List file names in the OS folder of the repo."""
-    url = "https://api.github.com/repos/%s/%s/contents/OS?ref=%s" % (
-        owner, repo, ref)
+def _list_os_files(owner, repo, ref, sub=""):
+    """List file names in OS/ and OS/css/ of the repo."""
+    path = "OS" if not sub else "OS/" + sub
+    url = "https://api.github.com/repos/%s/%s/contents/%s?ref=%s" % (
+        owner, repo, path, ref)
     try:
         text = hw.http_get(_fresh_url(url), timeout=15, headers={
             "User-Agent": "esp-OS", "Accept": "application/vnd.github+json"})
@@ -798,16 +881,26 @@ def _list_os_files(owner, repo, ref):
         return None
     names = []
     if isinstance(data, dict) and "name" in data:
-        names.append(str(data["name"]))
+        name = str(data["name"])
+        names.append((sub + "/" + name) if sub else name)
     elif isinstance(data, list):
         for item in data:
             if not isinstance(item, dict):
                 continue
-            if item.get("type") not in (None, "file"):
-                continue
+            kind = item.get("type")
             name = str(item.get("name") or "").strip()
-            if name and "/" not in name and "\\" not in name:
-                names.append(name)
+            if (not name or "/" in name or "\\" in name or
+                    name.startswith(".")):
+                continue
+            if kind == "dir":
+                if not sub and name == "css":
+                    child = _list_os_files(owner, repo, ref, "css")
+                    if child:
+                        names.extend(child)
+                continue
+            if kind not in (None, "file"):
+                continue
+            names.append((sub + "/" + name) if sub else name)
     if not names:
         return None
     return names
@@ -1127,8 +1220,13 @@ def update_os_from_github(root_dir):
     for name in names:
         name = str(name or "").strip()
         if (not name or ".." in name or name.startswith(".") or
-                "/" in name or "\\" in name or name in UPDATE_SKIP):
+                "\\" in name or name in UPDATE_SKIP):
             continue
+        if "/" in name:
+            parts = name.split("/")
+            if (len(parts) != 2 or parts[0] != "css" or not parts[1] or
+                    parts[1].startswith(".")):
+                continue
         checked += 1
         data_bytes = hw.http_get_bytes(_fresh_url(base + "OS/" + name),
                                        timeout=20)
@@ -1174,6 +1272,13 @@ def update_os_from_github(root_dir):
             if old == data_bytes:
                 continue
         try:
+            pos = name.rfind("/")
+            if pos > 0:
+                import os
+                try:
+                    os.mkdir(root_dir + "/" + name[:pos])
+                except Exception:
+                    pass
             tmp = path + ".tmp"
             with open(tmp, "wb") as f:
                 f.write(new_bytes)
@@ -1420,6 +1525,7 @@ def main():
             return
 
     page = 0
+    css_scroll = 0
     dirty = True
     touch_down = None
     touch_last = None
@@ -1617,6 +1723,21 @@ def main():
                                 if ap_on:
                                     start_ap_now(ap_ssid, ap_pass)
                             dirty = True
+                    elif page == 5:
+                        files = _list_css_files()
+                        current = _css_current(cfg)
+                        if is_tap and row == 4 and len(files) > 4:
+                            pages = (len(files) + 3) // 4
+                            css_scroll = ((css_scroll // 4 + 1) % pages) * 4
+                            dirty = True
+                        elif is_tap and 0 <= row < 4:
+                            idx = css_scroll + row
+                            if idx < len(files):
+                                name = files[idx]
+                                if name != current:
+                                    if apply_css_theme(screen, cfg, name):
+                                        return
+                                    dirty = True
                 touch_down = None
                 touch_last = None
                 max_dx = 0
@@ -1636,7 +1757,7 @@ def main():
                 held = time.ticks_diff(now, boot_down)
                 boot_down = None
                 if held >= 40:
-                    page = (page + 1) % 5
+                    page = (page + 1) % 6
                     dirty = True
 
         # BLEManager App/Open/Home controls shared by the launcher.
@@ -1841,8 +1962,11 @@ def main():
                         active_ap = False
                 draw_hotspot(screen, active_ap, ap_ssid, ap_ip, ap_clients,
                              bool(ap_pass))
-            else:
+            elif page == 4:
                 draw_update(screen)
+            else:
+                draw_css(screen, _list_css_files(), _css_current(cfg),
+                         css_scroll)
             if bt is not None:
                 state_text = "WiFi %s  BT %s" % (
                     "on" if wifi_on else "off",

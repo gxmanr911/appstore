@@ -28,7 +28,8 @@
     "title": "ESP-OS // APPS",
     "hint": "TAP TO RUN",
     "show_icons": false,
-    "icon_big_endian": true
+    "icon_big_endian": true,
+    "css": "hacker.css"
   },
   "layout": {
     "safe_margin": 58,
