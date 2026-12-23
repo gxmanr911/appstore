@@ -171,6 +171,16 @@
         "hardware.py",
         "settings.json"
       ]
+    },
+    {
+      "name": "Eye",
+      "folder": "eye",
+      "updated": "2026-12-22",
+      "description": "Ambient boids, orbit rings and pulse visuals.",
+      "files": [
+        "app.py",
+        "hardware.py"
+      ]
     }
   ]
 }
