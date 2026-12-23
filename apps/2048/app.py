@@ -20,14 +20,15 @@ import hardware as hw  # noqa: E402
 
 BEST_PATH = _app_dir + "/best.json"
 
-BG = (0, 0, 0)
-TEXT = (51, 255, 102)
-MUTED = (31, 170, 68)
-ACCENT = (0, 255, 102)
-WARN = (255, 80, 110)
-GRID_LINE = (0, 70, 30)
-TILE_LINE = (0, 110, 50)
-EMPTY_BG = (6, 18, 11)
+_PAL = hw.palette()
+BG = _PAL["bg"]
+TEXT = _PAL["text"]
+MUTED = _PAL["muted"]
+ACCENT = _PAL["accent"]
+WARN = _PAL["danger"]
+GRID_LINE = _PAL["accent_soft"]
+TILE_LINE = _PAL["border"]
+EMPTY_BG = _PAL["card"]
 
 # Grid geometry: 4 tiles of 70 px with 8 px gaps.
 CELL = 70
@@ -36,20 +37,22 @@ STEP = CELL + GAP
 GRID_X = (466 - (4 * CELL + 3 * GAP)) // 2
 GRID_Y = 84
 
+_TILE_LOW = _PAL["card_pressed"]
+_TILE_HIGH = hw.mix(_PAL["accent"], _PAL["white"], 0.35)
 TILE_COLORS = {
-    2: (0, 55, 28),
-    4: (0, 75, 36),
-    8: (0, 100, 46),
-    16: (0, 125, 55),
-    32: (0, 150, 65),
-    64: (0, 175, 75),
-    128: (0, 200, 85),
-    256: (20, 225, 95),
-    512: (60, 240, 110),
-    1024: (120, 255, 150),
-    2048: (210, 255, 130),
+    2: hw.mix(_TILE_LOW, ACCENT, 0.15),
+    4: hw.mix(_TILE_LOW, ACCENT, 0.28),
+    8: hw.mix(_TILE_LOW, ACCENT, 0.42),
+    16: hw.mix(_TILE_LOW, ACCENT, 0.56),
+    32: hw.mix(_TILE_LOW, _TILE_HIGH, 0.45),
+    64: hw.mix(_TILE_LOW, _TILE_HIGH, 0.55),
+    128: hw.mix(_TILE_LOW, _TILE_HIGH, 0.65),
+    256: hw.mix(_TILE_LOW, _TILE_HIGH, 0.75),
+    512: hw.mix(_TILE_LOW, _TILE_HIGH, 0.85),
+    1024: hw.mix(_TILE_LOW, _TILE_HIGH, 0.95),
+    2048: _TILE_HIGH,
 }
-HIGH_TILE = (255, 255, 180)
+HIGH_TILE = _PAL["white"]
 
 
 def _load_best():
@@ -176,7 +179,7 @@ def _tile_colors(value):
     if value == 0:
         return EMPTY_BG, GRID_LINE
     bg = TILE_COLORS.get(value, HIGH_TILE)
-    fg = TEXT if value <= 16 else (0, 16, 8)
+    fg = TEXT if value <= 16 else BG
     return bg, fg
 
 

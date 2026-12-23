@@ -32,18 +32,19 @@ DEFAULTS = {
     "refresh_minutes": 15,
 }
 
-BG = (0, 0, 0)
-TEXT = (51, 255, 102)
-MUTED = (31, 170, 68)
-ACCENT = (0, 255, 102)
-LINE = (0, 70, 30)
-WARN = (255, 80, 110)
-SUN = (255, 210, 70)
-MOON = (210, 240, 220)
-CLOUD = (170, 230, 195)
-RAIN = (80, 200, 255)
-SNOW = (230, 250, 255)
-BOLT = (255, 230, 70)
+_PAL = hw.palette()
+BG = _PAL["bg"]
+TEXT = _PAL["text"]
+MUTED = _PAL["muted"]
+ACCENT = _PAL["accent"]
+LINE = _PAL["border"]
+WARN = _PAL["danger"]
+SUN = hw.mix(_PAL["accent"], _PAL["white"], 0.35)
+MOON = _PAL["white"]
+CLOUD = hw.mix(_PAL["muted"], _PAL["white"], 0.45)
+RAIN = hw.mix(_PAL["accent"], _PAL["white"], 0.60)
+SNOW = _PAL["white"]
+BOLT = hw.mix(_PAL["accent"], _PAL["white"], 0.80)
 
 
 def _num(value):

@@ -34,24 +34,25 @@ hw.SETTINGS_PATH = (_app_dir + "/settings.json") if _app_dir else "settings.json
 DEFAULTS = {"size": 5}
 SIZES = (4, 5, 6)
 
-BG = (0, 0, 0)
-TEXT = (51, 255, 102)
-MUTED = (31, 170, 68)
-ACCENT = (0, 255, 102)
-LINE = (0, 80, 36)
-WARN = (255, 80, 110)
-CAT = (80, 255, 120)
-CAT_BAD = (255, 70, 100)
-GRID_LINE = (0, 120, 60)
+_PAL = hw.palette()
+BG = _PAL["bg"]
+TEXT = _PAL["text"]
+MUTED = _PAL["muted"]
+ACCENT = _PAL["accent"]
+LINE = _PAL["border"]
+WARN = _PAL["danger"]
+CAT = hw.mix(_PAL["accent"], _PAL["white"], 0.25)
+CAT_BAD = _PAL["danger"]
+GRID_LINE = _PAL["border"]
 
-# Dark area colors so green cats stay bright on the AMOLED.
+# Dark area colors mixed from the CSS theme so cats stay bright.
 REGION_COLORS = (
-    (14, 52, 30),
-    (46, 26, 60),
-    (56, 40, 12),
-    (12, 44, 60),
-    (58, 16, 30),
-    (34, 46, 12),
+    hw.mix(_PAL["bg"], _PAL["accent"], 0.16),
+    hw.mix(_PAL["bg"], _PAL["white"], 0.12),
+    hw.mix(_PAL["bg"], _PAL["accent"], 0.32),
+    hw.mix(_PAL["bg"], _PAL["danger"], 0.20),
+    hw.mix(_PAL["bg"], _PAL["muted"], 0.45),
+    hw.mix(_PAL["bg"], _PAL["danger"], 0.36),
 )
 
 GRID_SIDE = 264

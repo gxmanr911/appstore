@@ -153,6 +153,54 @@ def rgb_tuple(value, default=(0, 0, 0)):
     return default
 
 
+_THEME_DEFAULTS = {
+    "bg": (0, 0, 0),
+    "card": (4, 8, 4),
+    "card_pressed": (10, 26, 10),
+    "border": (31, 122, 51),
+    "text": (51, 255, 102),
+    "muted": (31, 170, 68),
+    "accent": (0, 255, 102),
+    "accent_soft": (11, 61, 26),
+    "danger": (255, 51, 85),
+    "shadow": (0, 0, 0),
+    "white": (217, 255, 230),
+    "black": (0, 0, 0),
+}
+
+
+def palette():
+    """Return UI colors from config.json and home.css as (r, g, b) tuples.
+
+    Keys match home.css: bg, card, card_pressed, border, text, muted,
+    accent, accent_soft, danger, shadow, white, black.
+    """
+    theme = getattr(config, "THEME", None)
+    if not isinstance(theme, dict):
+        theme = {}
+    out = {}
+    for key in _THEME_DEFAULTS:
+        out[key] = rgb_tuple(theme.get(key), _THEME_DEFAULTS[key])
+    return out
+
+
+def mix(c1, c2, amount):
+    """Blend two (r, g, b) colors. amount 0 = c1, 1 = c2."""
+    try:
+        amount = float(amount)
+    except Exception:
+        amount = 0.5
+    if amount < 0.0:
+        amount = 0.0
+    if amount > 1.0:
+        amount = 1.0
+    return (
+        int(c1[0] + (c2[0] - c1[0]) * amount + 0.5),
+        int(c1[1] + (c2[1] - c1[1]) * amount + 0.5),
+        int(c1[2] + (c2[2] - c1[2]) * amount + 0.5),
+    )
+
+
 # Named RGB tuples for quick use.
 BLACK = (0, 0, 0)
 WHITE = (255, 255, 255)

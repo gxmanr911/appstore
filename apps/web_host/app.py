@@ -26,12 +26,13 @@ SITE_DIR = _app_dir + "/site"
 PORT = 80
 IDLE_MS = 30000
 
-BG = (0, 0, 0)
-TEXT = (51, 255, 102)
-MUTED = (31, 170, 68)
-ACCENT = (0, 255, 102)
-LINE = (0, 70, 30)
-WARN = (255, 80, 110)
+_PAL = hw.palette()
+BG = _PAL["bg"]
+TEXT = _PAL["text"]
+MUTED = _PAL["muted"]
+ACCENT = _PAL["accent"]
+LINE = _PAL["border"]
+WARN = _PAL["danger"]
 
 CONTENT_TYPES = (
     (".html", "text/html; charset=utf-8"),
@@ -375,7 +376,7 @@ def draw_info(screen, state, pages, ip, error="", net_label="WIFI"):
 
 
 def _blank_screen(screen):
-    screen.clear((0, 0, 0))
+    screen.clear(BG)
     screen.show()
 
 

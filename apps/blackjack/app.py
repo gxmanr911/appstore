@@ -24,12 +24,13 @@ CHIPS_PATH = _app_dir + "/chips.json"
 BET = 10
 START_CHIPS = 100
 
-BG = (0, 0, 0)
-TEXT = (51, 255, 102)
-MUTED = (31, 170, 68)
-ACCENT = (0, 255, 102)
-LINE = (0, 70, 30)
-WARN = (255, 80, 110)
+_PAL = hw.palette()
+BG = _PAL["bg"]
+TEXT = _PAL["text"]
+MUTED = _PAL["muted"]
+ACCENT = _PAL["accent"]
+LINE = _PAL["border"]
+WARN = _PAL["danger"]
 
 CARD_W = 46
 CARD_H = 68
@@ -201,7 +202,7 @@ def button_action(state, x, y):
 
 
 def _draw_card(screen, x, y, card, hidden=False):
-    screen.fill_rect(x, y, CARD_W, CARD_H, (4, 20, 10))
+    screen.fill_rect(x, y, CARD_W, CARD_H, _PAL["card"])
     if hidden:
         screen.rect(x, y, CARD_W, CARD_H, ACCENT, 2)
         screen.center_text("?", y + (CARD_H - 14) // 2, ACCENT, 2,
@@ -231,13 +232,13 @@ def _draw_hand(screen, cards, y, hidden_second=False):
 def _draw_button(screen, rect, label, primary=False):
     x, y, w, h = rect
     if primary:
-        fill = (0, 160, 70)
-        fg = (0, 16, 8)
+        fill = ACCENT
+        fg = BG
         edge = ACCENT
     else:
-        fill = (0, 50, 25)
+        fill = _PAL["accent_soft"]
         fg = ACCENT
-        edge = (0, 90, 45)
+        edge = LINE
     screen.fill_rect(x, y, w, h, fill)
     screen.rect(x, y, w, h, edge, 2)
     screen.center_text(label, y + (h - 21) // 2, fg, 3, cx=x + w // 2)

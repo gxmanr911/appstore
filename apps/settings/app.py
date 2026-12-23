@@ -45,12 +45,13 @@ CONFIG_PATH = _root_dir + "/config.json"
 OPTIONS_PATH = _root_dir + "/options.json"
 
 
-BG = (0, 0, 0)
-TEXT = (51, 255, 102)
-MUTED = (31, 170, 68)
-ACCENT = (0, 255, 102)
-LINE = (0, 70, 30)
-WARN = (255, 80, 110)
+_PAL = hw.palette()
+BG = _PAL["bg"]
+TEXT = _PAL["text"]
+MUTED = _PAL["muted"]
+ACCENT = _PAL["accent"]
+LINE = _PAL["border"]
+WARN = _PAL["danger"]
 
 KEY_ROWS = (
     ("q", "w", "e", "r", "t", "y", "u", "i"),
@@ -264,7 +265,7 @@ def _tail_clip(screen, text, max_width):
 def draw_keyboard(screen, title, text, mode, shift):
     screen.clear(BG)
     screen.center_text(title, 22, ACCENT, 2)
-    screen.fill_rect(64, 42, 338, 36, (4, 18, 10))
+    screen.fill_rect(64, 42, 338, 36, _PAL["card"])
     screen.rect(64, 42, 338, 36, LINE, 2)
     screen.text(_tail_clip(screen, text, 316), 74, 53, TEXT, None, 2)
 
@@ -284,25 +285,25 @@ def draw_keyboard(screen, title, text, mode, shift):
             if mode == "letters" and len(label) == 1 and "a" <= label <= "z":
                 shown = label.upper() if shift else label
             if label == "DONE":
-                fill = (0, 160, 70)
-                fg = (0, 16, 8)
+                fill = ACCENT
+                fg = BG
                 edge = ACCENT
             elif label == "ESC":
-                fill = (45, 12, 20)
+                fill = hw.mix(BG, WARN, 0.30)
                 fg = WARN
-                edge = (120, 30, 45)
+                edge = WARN
             elif label == "CASE" and shift:
-                fill = (0, 110, 50)
-                fg = (0, 16, 8)
+                fill = LINE
+                fg = BG
                 edge = ACCENT
             elif len(label) > 1:
-                fill = (0, 50, 25)
+                fill = _PAL["accent_soft"]
                 fg = ACCENT
-                edge = (0, 90, 45)
+                edge = LINE
             else:
-                fill = (0, 30, 16)
+                fill = _PAL["card_pressed"]
                 fg = TEXT
-                edge = (0, 70, 30)
+                edge = LINE
             screen.fill_rect(x, y, kw, kh, fill)
             screen.rect(x, y, kw, kh, edge, 2)
             screen.center_text(shown, y + (kh - 14) // 2, fg, 2, cx=x + kw // 2)

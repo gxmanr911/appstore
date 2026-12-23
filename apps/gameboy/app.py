@@ -25,13 +25,14 @@ _app_dir = _here[: _here.rfind("/")] if "/" in _here else "."
 
 import hardware as hw  # noqa: E402
 
-BG = (0, 0, 0)
-TEXT = (51, 255, 102)
-MUTED = (31, 170, 68)
-ACCENT = (0, 255, 102)
-LINE = (0, 70, 30)
-WARN = (255, 80, 110)
-DOT = (255, 210, 70)
+_PAL = hw.palette()
+BG = _PAL["bg"]
+TEXT = _PAL["text"]
+MUTED = _PAL["muted"]
+ACCENT = _PAL["accent"]
+LINE = _PAL["border"]
+WARN = _PAL["danger"]
+DOT = hw.mix(_PAL["accent"], _PAL["white"], 0.55)
 
 FIELD_X = 84
 FIELD_Y = 64
