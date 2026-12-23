@@ -1,0 +1,18 @@
+/* Zelda theme for esp-OS.
+   Forest green with parchment text and gold accents.
+*/
+
+:root {
+  --bg: #08170d;
+  --card: #102416;
+  --card-pressed: #1c3a24;
+  --border: #4f7a2e;
+  --text: #f2e9c9;
+  --muted: #a8b98a;
+  --accent: #f0c419;
+  --accent-soft: #3a2e08;
+  --danger: #d94a3a;
+  --shadow: #000000;
+  --white: #fffbe6;
+  --black: #000000;
+}

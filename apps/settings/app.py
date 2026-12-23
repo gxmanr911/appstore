@@ -82,7 +82,9 @@ UPDATE_REPO = "gxmanr911/appstore"
 UPDATE_BRANCH = "main"
 UPDATE_OS_FILES = ("main.py", "launcher.py", "settings.py", "display.py",
                    "touch.py", "png.py", "ble_bus.py",
-                   "css/hacker.css", "css/amber.css", "debug_hw.py")
+                   "css/hacker.css", "css/amber.css", "css/christmas.css",
+                   "css/zelda.css", "css/mario.css", "css/pokemon.css",
+                   "css/neon.css", "debug_hw.py")
 UPDATE_SKIP = ()
 _update_msg = ""
 _update_ok = True

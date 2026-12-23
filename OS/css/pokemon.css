@@ -1,0 +1,18 @@
+/* Pokemon theme for esp-OS.
+   Poke Ball red, bright yellow and cool white.
+*/
+
+:root {
+  --bg: #0a0c14;
+  --card: #141824;
+  --card-pressed: #232a3c;
+  --border: #d63031;
+  --text: #f5f7ff;
+  --muted: #9aa4c0;
+  --accent: #ffcb05;
+  --accent-soft: #4a3a00;
+  --danger: #ee5253;
+  --shadow: #000000;
+  --white: #ffffff;
+  --black: #000000;
+}

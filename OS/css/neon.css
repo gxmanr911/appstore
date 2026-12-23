@@ -1,0 +1,18 @@
+/* Neon theme for esp-OS.
+   Cyan text with hot pink accents on deep purple-black.
+*/
+
+:root {
+  --bg: #05010f;
+  --card: #0d0520;
+  --card-pressed: #1c0a3c;
+  --border: #ff2bd6;
+  --text: #00f0ff;
+  --muted: #a56bff;
+  --accent: #ff2bd6;
+  --accent-soft: #3a0038;
+  --danger: #ff3b5c;
+  --shadow: #000000;
+  --white: #f0ffff;
+  --black: #000000;
+}

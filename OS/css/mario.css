@@ -1,0 +1,18 @@
+/* Mario theme for esp-OS.
+   Bright blue, coin gold and warm red.
+*/
+
+:root {
+  --bg: #071a3a;
+  --card: #0d2b5c;
+  --card-pressed: #18448c;
+  --border: #3b82f6;
+  --text: #ffffff;
+  --muted: #9fc4ff;
+  --accent: #ffcc00;
+  --accent-soft: #4a3a00;
+  --danger: #e52521;
+  --shadow: #000000;
+  --white: #ffffff;
+  --black: #000000;
+}

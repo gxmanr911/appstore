@@ -1,5 +1,43 @@
 {
   "apps_dir": "apps",
+  "css_dir": "OS/css",
+  "css": [
+    {
+      "name": "Hacker",
+      "file": "hacker.css",
+      "description": "Green terminal theme for the hacker OS."
+    },
+    {
+      "name": "Amber",
+      "file": "amber.css",
+      "description": "Amber terminal theme with warm text."
+    },
+    {
+      "name": "Christmas",
+      "file": "christmas.css",
+      "description": "Pine green, Santa red and gold."
+    },
+    {
+      "name": "Zelda",
+      "file": "zelda.css",
+      "description": "Forest green, parchment and gold."
+    },
+    {
+      "name": "Mario",
+      "file": "mario.css",
+      "description": "Bright blue, coin gold and red."
+    },
+    {
+      "name": "Pokemon",
+      "file": "pokemon.css",
+      "description": "Poke Ball red, yellow and white."
+    },
+    {
+      "name": "Neon",
+      "file": "neon.css",
+      "description": "Cyan and hot pink on deep purple."
+    }
+  ],
   "apps": [
     {
       "name": "2048",

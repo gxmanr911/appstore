@@ -1,0 +1,18 @@
+/* Christmas theme for esp-OS.
+   Pine green, Santa red and warm gold.
+*/
+
+:root {
+  --bg: #020a06;
+  --card: #0a1a10;
+  --card-pressed: #143022;
+  --border: #c9a227;
+  --text: #f2f7f0;
+  --muted: #9ab8a0;
+  --accent: #e53935;
+  --accent-soft: #3d1010;
+  --danger: #ff5252;
+  --shadow: #000000;
+  --white: #ffffff;
+  --black: #000000;
+}
