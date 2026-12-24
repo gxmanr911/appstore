@@ -229,6 +229,83 @@
         "app.py",
         "hardware.py"
       ]
+    },
+    {
+      "name": "Flappy Bird",
+      "folder": "flappy",
+      "updated": "2026-12-24",
+      "description": "Tap to flap through the pipes.",
+      "files": [
+        "app.py",
+        "hardware.py",
+        "settings.json"
+      ]
+    },
+    {
+      "name": "Pong",
+      "folder": "pong",
+      "updated": "2026-12-24",
+      "description": "Classic paddle and ball game.",
+      "files": [
+        "app.py",
+        "hardware.py",
+        "settings.json"
+      ]
+    },
+    {
+      "name": "Roshambo",
+      "folder": "roshambo",
+      "updated": "2026-12-24",
+      "description": "Rock, paper, scissors against the board.",
+      "files": [
+        "app.py",
+        "hardware.py",
+        "settings.json"
+      ]
+    },
+    {
+      "name": "Snake",
+      "folder": "snake",
+      "updated": "2026-12-24",
+      "description": "Eat food and grow the snake.",
+      "files": [
+        "app.py",
+        "hardware.py",
+        "settings.json"
+      ]
+    },
+    {
+      "name": "Sudoku",
+      "folder": "sudoku",
+      "updated": "2026-12-24",
+      "description": "Fill the 9x9 number grid.",
+      "files": [
+        "app.py",
+        "hardware.py",
+        "settings.json"
+      ]
+    },
+    {
+      "name": "Tetris",
+      "folder": "tetris",
+      "updated": "2026-12-24",
+      "description": "Stack and clear falling blocks.",
+      "files": [
+        "app.py",
+        "hardware.py",
+        "settings.json"
+      ]
+    },
+    {
+      "name": "Tic Tac Toe",
+      "folder": "tictactoe",
+      "updated": "2026-12-24",
+      "description": "Three in a row, solo or 2 players.",
+      "files": [
+        "app.py",
+        "hardware.py",
+        "settings.json"
+      ]
     }
   ]
 }
