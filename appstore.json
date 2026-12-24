@@ -306,6 +306,27 @@
         "hardware.py",
         "settings.json"
       ]
+    },
+    {
+      "name": "Tick-oat-Two",
+      "folder": "tickoat",
+      "updated": "2026-12-24",
+      "description": "Oats Jenkins' tic-tac-toe twist: make 3 plus signs.",
+      "files": [
+        "app.py",
+        "hardware.py",
+        "settings.json"
+      ]
+    },
+    {
+      "name": "Clock 2",
+      "folder": "clock2",
+      "updated": "2026-12-24",
+      "description": "Oats Jenkins' better clock: 20 hour day.",
+      "files": [
+        "app.py",
+        "hardware.py"
+      ]
     }
   ]
 }
