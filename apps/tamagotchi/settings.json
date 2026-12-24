@@ -1,0 +1,8 @@
+{
+  "hunger": 80,
+  "happy": 80,
+  "energy": 100,
+  "age_sec": 0,
+  "sleeping": false,
+  "dead": false
+}

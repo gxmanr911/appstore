@@ -360,6 +360,17 @@
         "hardware.py",
         "settings.json"
       ]
+    },
+    {
+      "name": "Tamagotchi",
+      "folder": "tamagotchi",
+      "updated": "2026-12-24",
+      "description": "Raise and care for a small virtual pet.",
+      "files": [
+        "app.py",
+        "hardware.py",
+        "settings.json"
+      ]
     }
   ]
 }
