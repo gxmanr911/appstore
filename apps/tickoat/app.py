@@ -4,8 +4,8 @@ Concept by Oats Jenkins (YouTube: "I Made BETTER Tic-Tac-Toe").
 App for esp-OS by Freebuff.
 
 Rules:
-  Player 1 (X turn) draws HORIZONTAL lines.
-  Player 2 (O turn) draws VERTICAL lines.
+  You (Player 1) draw HORIZONTAL lines.
+  The CPU (Player 2) draws VERTICAL lines.
   A cell can hold one line from each player. Both lines make a plus (+).
   You cannot draw in a cell the other player just played.
   The first player to make 3 plus cells in a row, column or diagonal wins.
@@ -18,7 +18,7 @@ Controls:
 
 Score is saved in settings.json in this app folder:
 
-  {"p1": 0, "p2": 0, "draws": 0}
+  {"wins": 0, "losses": 0, "draws": 0}
 """
 
 import time
@@ -30,7 +30,7 @@ import hardware as hw  # noqa: E402
 
 hw.SETTINGS_PATH = (_app_dir + "/settings.json") if _app_dir else "settings.json"
 
-DEFAULTS = {"p1": 0, "p2": 0, "draws": 0}
+DEFAULTS = {"wins": 0, "losses": 0, "draws": 0}
 
 _PAL = hw.palette()
 BG = _PAL["bg"]
@@ -57,6 +57,10 @@ CELL = 94
 SIDE = CELL * 3
 SCORES_Y = 388
 HINT_Y = 406
+
+CPU_DEPTH = 4
+WIN_SCORE = 1000
+MOVE_ORDER = (4, 0, 2, 6, 8, 1, 3, 5, 7)
 
 LINES = (
     (0, 1, 2), (3, 4, 5), (6, 7, 8),
@@ -98,6 +102,114 @@ def win_line(board):
     return None
 
 
+def _ordered(moves):
+    out = []
+    for i in MOVE_ORDER:
+        if i in moves:
+            out.append(i)
+    return out
+
+
+def _eval(board):
+    """Board score from the CPU (Player 2) point of view."""
+    score = 0
+    for line in LINES:
+        plus = 0
+        cpu_t = 0
+        hum_t = 0
+        for i in line:
+            v = board[i]
+            if v == 3:
+                plus += 1
+            elif v == 1:
+                cpu_t += 1    # CPU can add a vertical line here
+            elif v == 2:
+                hum_t += 1    # you can add a horizontal line here
+        if plus == 2:
+            if hum_t >= 1:
+                score -= 60
+            elif cpu_t >= 1:
+                score += 50
+            else:
+                score += 12
+        elif plus == 1:
+            score += 10 + cpu_t * 2 - hum_t * 3
+        else:
+            score += cpu_t * 2 - hum_t * 3
+    return score
+
+
+def _search(board, player, prev, depth, alpha, beta):
+    moves = legal_moves(board, player, prev)
+    if not moves:
+        return 0
+    if depth <= 0:
+        return _eval(board)
+    if player == P2:
+        value = -100000
+        for idx in _ordered(moves):
+            old = board[idx]
+            board[idx] = old | player
+            if win_line(board) is not None:
+                sc = WIN_SCORE + depth
+            else:
+                sc = _search(board, P1, idx, depth - 1, alpha, beta)
+            board[idx] = old
+            if sc > value:
+                value = sc
+            if value > alpha:
+                alpha = value
+            if alpha >= beta:
+                break
+        return value
+    value = 100000
+    for idx in _ordered(moves):
+        old = board[idx]
+        board[idx] = old | player
+        if win_line(board) is not None:
+            sc = -WIN_SCORE - depth
+        else:
+            sc = _search(board, P2, idx, depth - 1, alpha, beta)
+        board[idx] = old
+        if sc < value:
+            value = sc
+        if value < beta:
+            beta = value
+        if alpha >= beta:
+            break
+    return value
+
+
+def cpu_choose(board, prev):
+    """Pick the CPU move (Player 2). Returns a cell index or None."""
+    moves = legal_moves(board, P2, prev)
+    if not moves:
+        return None
+    # Take an immediate win at once.
+    for idx in _ordered(moves):
+        old = board[idx]
+        board[idx] = old | P2
+        won = win_line(board) is not None
+        board[idx] = old
+        if won:
+            return idx
+    best = None
+    best_score = -100000
+    alpha = -100000
+    beta = 100000
+    for idx in _ordered(moves):
+        old = board[idx]
+        board[idx] = old | P2
+        sc = _search(board, P1, idx, CPU_DEPTH - 1, alpha, beta)
+        board[idx] = old
+        if sc > best_score:
+            best_score = sc
+            best = idx
+        if best_score > alpha:
+            alpha = best_score
+    return best
+
+
 def _draw_cell(screen, idx, board, prev, win_cells):
     val = board[idx]
     x = GX + (idx % 3) * CELL
@@ -128,7 +240,7 @@ def _draw_board(screen, board, prev, win_cells):
 
 def _draw_scores(screen, wins, losses, draws):
     screen.fill_rect(110, 384, 246, 22, BG)
-    screen.center_text("P1 %d  P2 %d  DRAW %d" % (wins, losses, draws),
+    screen.center_text("YOU %d  CPU %d  DRAW %d" % (wins, losses, draws),
                        SCORES_Y, MUTED, 2)
 
 
@@ -137,13 +249,7 @@ def _draw_status(screen, text, color):
     screen.center_text(text, STATUS_Y, color, 2)
 
 
-def _status_for(player):
-    if player == P1:
-        return "P1: HORIZONTAL", P1_C
-    return "P2: VERTICAL", P2_C
-
-
-def draw_screen(screen, board, prev, player, win_cells, status, status_color,
+def draw_screen(screen, board, prev, win_cells, status, status_color,
                 wins, losses, draws):
     screen.clear(BG)
     screen.center_text("TICK-OAT-TWO", TITLE_Y, ACCENT, 3)
@@ -167,26 +273,26 @@ def main():
     boot = hw.Button()
     settings = hw.load_settings(DEFAULTS)
     try:
-        p1_wins = max(0, int(settings.get("p1", 0)))
-        p2_wins = max(0, int(settings.get("p2", 0)))
+        wins = max(0, int(settings.get("wins", 0)))
+        losses = max(0, int(settings.get("losses", 0)))
         draws = max(0, int(settings.get("draws", 0)))
     except Exception:
-        p1_wins = 0
-        p2_wins = 0
+        wins = 0
+        losses = 0
         draws = 0
 
     board = [0] * 9
-    player = P1
     prev = -1
     win_cells = ()
     over = False
-    status, status_color = _status_for(player)
+    status = "YOUR TURN: TAP A CELL"
+    status_color = P1_C
     scores_dirty = True
-    status_dirty = True
+    full_dirty = True
 
     def save():
-        settings["p1"] = p1_wins
-        settings["p2"] = p2_wins
+        settings["wins"] = wins
+        settings["losses"] = losses
         settings["draws"] = draws
         try:
             hw.save_settings(settings)
@@ -194,17 +300,27 @@ def main():
             print("[tickoat] save failed:", e)
 
     def new_round():
-        nonlocal board, player, prev, win_cells, over
-        nonlocal status, status_color
+        nonlocal board, prev, win_cells, over, status, status_color
         board = [0] * 9
-        player = P1
         prev = -1
         win_cells = ()
         over = False
-        status, status_color = _status_for(player)
+        status = "YOUR TURN: TAP A CELL"
+        status_color = P1_C
         _draw_status(screen, status, status_color)
         _draw_board(screen, board, prev, win_cells)
         screen.show()
+
+    def finish_line(line):
+        """Handle a winning move by Player 1."""
+        nonlocal win_cells, over, status, status_color, wins, losses, draws
+        nonlocal scores_dirty
+        win_cells = line
+        over = True
+        wins += 1
+        status, status_color = "YOU WIN!", ACCENT
+        save()
+        scores_dirty = True
 
     print("[tickoat] start")
 
@@ -235,48 +351,70 @@ def main():
                 if idx is not None:
                     if over:
                         new_round()
-                    elif not can_play(board, player, idx, prev):
-                        if idx == prev:
-                            _draw_status(screen, "LAST CELL - PICK AGAIN",
-                                         WARN)
-                        else:
-                            _draw_status(screen, "YOU HAVE A LINE THERE",
-                                         WARN)
+                    elif idx == prev:
+                        _draw_status(screen, "LAST CELL - PICK AGAIN", WARN)
+                        screen.show()
+                    elif not can_play(board, P1, idx, prev):
+                        _draw_status(screen, "YOU HAVE A LINE THERE", WARN)
                         screen.show()
                     else:
-                        play_move(board, player, idx, prev)
+                        # Your move (horizontal line).
+                        play_move(board, P1, idx, prev)
                         prev = idx
                         line = win_line(board)
                         if line is not None:
-                            win_cells = line
+                            finish_line(line)
+                            _draw_status(screen, status, status_color)
+                            _draw_board(screen, board, prev, win_cells)
+                        elif not legal_moves(board, P2, prev):
                             over = True
-                            if player == P1:
-                                p1_wins += 1
-                                status, status_color = "P1 WINS!", ACCENT
-                            else:
-                                p2_wins += 1
-                                status, status_color = "P2 WINS!", ACCENT
+                            draws += 1
+                            status, status_color = "DRAW!", WARN
                             save()
                             scores_dirty = True
+                            _draw_status(screen, status, status_color)
+                            _draw_board(screen, board, prev, win_cells)
                         else:
-                            next_player = P2 if player == P1 else P1
-                            if not legal_moves(board, next_player, prev):
+                            # CPU turn.
+                            status = "CPU THINKING..."
+                            status_color = P2_C
+                            _draw_status(screen, status, status_color)
+                            _draw_board(screen, board, prev, win_cells)
+                            screen.show()
+                            cidx = cpu_choose(board, prev)
+                            if cidx is None:
                                 over = True
                                 draws += 1
-                                status = "DRAW!"
-                                status_color = WARN
+                                status, status_color = "DRAW!", WARN
                                 save()
                                 scores_dirty = True
                             else:
-                                player = next_player
-                                status, status_color = _status_for(player)
-                        _draw_status(screen, status, status_color)
-                        _draw_board(screen, board, prev, win_cells)
+                                play_move(board, P2, cidx, prev)
+                                prev = cidx
+                                cline = win_line(board)
+                                if cline is not None:
+                                    win_cells = cline
+                                    over = True
+                                    losses += 1
+                                    status, status_color = "CPU WINS!", WARN
+                                    save()
+                                    scores_dirty = True
+                                elif not legal_moves(board, P1, prev):
+                                    over = True
+                                    draws += 1
+                                    status, status_color = "DRAW!", WARN
+                                    save()
+                                    scores_dirty = True
+                                else:
+                                    status = "YOUR TURN: TAP A CELL"
+                                    status_color = P1_C
+                            _draw_status(screen, status, status_color)
+                            _draw_board(screen, board, prev, win_cells)
                         if scores_dirty:
-                            _draw_scores(screen, p1_wins, p2_wins, draws)
+                            _draw_scores(screen, wins, losses, draws)
                             scores_dirty = False
                         screen.show()
-                        print("[tickoat] move", idx, "player", player,
+                        print("[tickoat] state", board, "prev", prev,
                               "over", over, status)
             touching = False
             touch_down = None
@@ -295,10 +433,10 @@ def main():
                 if held >= 40:
                     new_round()
 
-        if status_dirty or scores_dirty:
-            draw_screen(screen, board, prev, player, win_cells, status,
-                        status_color, p1_wins, p2_wins, draws)
-            status_dirty = False
+        if full_dirty:
+            draw_screen(screen, board, prev, win_cells, status, status_color,
+                        wins, losses, draws)
+            full_dirty = False
             scores_dirty = False
 
         time.sleep_ms(20)

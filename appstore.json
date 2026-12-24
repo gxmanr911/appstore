@@ -311,7 +311,7 @@
       "name": "Tick-oat-Two",
       "folder": "tickoat",
       "updated": "2026-12-24",
-      "description": "Oats Jenkins' tic-tac-toe twist: make 3 plus signs.",
+      "description": "Play Oats Jenkins' tic-tac-toe twist against the CPU.",
       "files": [
         "app.py",
         "hardware.py",
@@ -326,6 +326,39 @@
       "files": [
         "app.py",
         "hardware.py"
+      ]
+    },
+    {
+      "name": "Minesweeper",
+      "folder": "minesweeper",
+      "updated": "2026-12-24",
+      "description": "Open cells, flag mines and beat your time.",
+      "files": [
+        "app.py",
+        "hardware.py",
+        "settings.json"
+      ]
+    },
+    {
+      "name": "Breakout",
+      "folder": "breakout",
+      "updated": "2026-12-24",
+      "description": "Bounce the ball and smash every brick.",
+      "files": [
+        "app.py",
+        "hardware.py",
+        "settings.json"
+      ]
+    },
+    {
+      "name": "Space Invaders",
+      "folder": "invaders",
+      "updated": "2026-12-24",
+      "description": "Shoot down waves of alien invaders.",
+      "files": [
+        "app.py",
+        "hardware.py",
+        "settings.json"
       ]
     }
   ]
