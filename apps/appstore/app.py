@@ -36,7 +36,7 @@ Controls:
     Tap an app        - open app detail
     Tap UPDATE ALL    - update every installed app that has a new version
     Tap a CSS theme   - save it to /css, set it active and reboot
-    BOOT short        - switch between apps and CSS themes
+    BOOT short        - go to the next page (apps then CSS themes)
     Hold BOOT         - exit back to the app list
   Detail page:
     Tap INSTALL       - install the app (shown when not installed)
@@ -697,7 +697,7 @@ def draw_store(screen, apps, installed, page, message,
     screen.rect(BTN_UPDATE_ALL[0], BTN_UPDATE_ALL[1],
                 BTN_UPDATE_ALL[2], BTN_UPDATE_ALL[3], ACCENT, 2)
     screen.center_text("UPDATE ALL", BTN_UPDATE_ALL[1] + 9, ACCENT, 2, cx=233)
-    screen.center_text("BOOT: CSS  HOLD: EXIT", 442, MUTED, 1)
+    screen.center_text("BOOT: NEXT  HOLD: EXIT", 442, MUTED, 1)
     screen.show()
 
 
@@ -759,13 +759,18 @@ def draw_detail(screen, app, installed, detail, message, warn):
 
 
 def _boot_toggle_page(page, apps, css):
-    """Page to show after a short BOOT press, or None if no CSS themes."""
-    if not css:
+    """Next page after a short BOOT press, or None when there are no pages."""
+    if not apps and not css:
         return None
     app_pages, css_pages = _page_counts(apps, css)
-    if page < app_pages:
-        return app_pages
-    return 0
+    total = app_pages + css_pages
+    if total < 1:
+        return None
+    if page < 0:
+        page = 0
+    if page >= total:
+        page = total - 1
+    return (page + 1) % total
 
 
 def _page_counts(apps, css):
@@ -924,7 +929,7 @@ def draw_css_store(screen, css, current, css_dir, page, message="",
                            WARN if warn else MUTED, 2)
     else:
         screen.center_text("SWIPE: PAGE  TAP: APPLY", 384, MUTED, 2)
-    screen.center_text("BOOT: APPS  HOLD: EXIT", 442, MUTED, 1)
+    screen.center_text("BOOT: NEXT  HOLD: EXIT", 442, MUTED, 1)
     screen.show()
 
 

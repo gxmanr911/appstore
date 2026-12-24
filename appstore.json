@@ -213,8 +213,8 @@
     {
       "name": "Christmas",
       "folder": "christmas",
-      "updated": "2026-12-22",
-      "description": "Christmas tree with snow, lights and countdown.",
+      "updated": "2026-12-24",
+      "description": "Track Santa on a map with live NORAD data.",
       "files": [
         "app.py",
         "hardware.py"

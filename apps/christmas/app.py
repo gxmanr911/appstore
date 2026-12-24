@@ -1,20 +1,31 @@
-"""Christmas - festive tree scene for esp-OS.
+"""Christmas - NORAD Santa tracker for esp-OS.
 
-Shows a Christmas tree with twinkling ornaments, falling snow, a star and
-a countdown to December 25.
+Shows where Santa is now on a small world map and shows the tracker data:
+status, position, heading, journey progress, presents delivered, current,
+next and last stop.
+
+Data comes from a public Santa tracker endpoint (no API key):
+  https://santa-tracker.n8n.io/api/info
+Fallback (location only):
+  https://santa-api.appspot.com/info?client=web&language=en
 
 Controls:
-  Tap or BOOT (short) - change light mode (TWINKLE / CHASE / STEADY)
+  Tap screen          - next page (MAP / SANTA / ROUTE)
+  BOOT (short)        - refresh data now
   BOOT (hold 1.2s)    - exit back to the app list
 
-Only the changing parts (snow, ornaments, star pulse, countdown text and
-mode label) redraw. The tree and background draw one time.
+Data refreshes about every 45 seconds. When Santa is not flying, the app
+shows a countdown to December 25.
 """
 
-import random
 import time
 
 import hardware as hw
+
+API_URL = "https://santa-tracker.n8n.io/api/info"
+FALLBACK_URL = ("https://santa-api.appspot.com/info"
+                "?client=web&language=en&fingerprint=&routeOffset=0"
+                "&streamOffset=0")
 
 _PAL = hw.palette()
 BG = _PAL["bg"]
@@ -23,76 +34,173 @@ MUTED = _PAL["muted"]
 ACCENT = _PAL["accent"]
 WARN = _PAL["danger"]
 WHITE = _PAL["white"]
+BORDER = _PAL["border"]
+
+LAND = hw.mix(BG, ACCENT, 0.34)
+BAR_BG = hw.mix(BG, TEXT, 0.14)
+BAR_FILL = hw.mix(BG, ACCENT, 0.85)
+MARK = hw.mix(WARN, WHITE, 0.35)
 
 W = 466
 H = 466
-CX = 233
 
-# Theme-derived tree colors.
-TREE_DARK = hw.mix(BG, ACCENT, 0.42)
-TREE_MID = hw.mix(BG, ACCENT, 0.62)
-TREE_LIGHT = hw.mix(BG, ACCENT, 0.84)
-TRUNK = hw.mix(BG, hw.mix(WARN, ACCENT, 0.35), 0.58)
-GROUND = hw.mix(BG, WHITE, 0.78)
-
-# Ornament colors come from theme colors mixed with white or black.
-_BASE_ORN = (
-    hw.mix(WARN, WHITE, 0.30),
-    hw.mix(hw.mix(WARN, ACCENT, 0.45), WHITE, 0.40),
-    hw.mix(ACCENT, WHITE, 0.75),
+# Coarse world land bitmap (72 x 34), longitude -180..180 and
+# latitude 80..-56, made from public country outlines.
+MAP_ROWS = (
+    ".............#..#..#############.......##...............................",
+    "...........##....#.......#######...............#.....#####..............",
+    "...####...#..###.#.###...######.........##.......###################....",
+    "##.################..#.#.####..##......####.############################",
+    "...##############...#.....##.........##.###############################.",
+    "....#....########....###..............#..#######################........",
+    ".........################.........##..#########################.#..#....",
+    "..........#############.#...........#############################.......",
+    "...........############.............######..##.#################........",
+    "...........###########............###.#.##..##################..........",
+    "...........##########.............##....######.#############.#..........",
+    "............########...............###.....#################............",
+    ".............#####.#..............##########################............",
+    "..............###................#############.#############............",
+    "...............#.................##########.####..#########.............",
+    "...............###..#............##############....##..##...............",
+    "..................#..............###########.#.....#....##..#...........",
+    ".....................###.........#############.....#....................",
+    ".....................####.........##.#########.............#............",
+    "....................######............#######.............##............",
+    "....................#######...........######............#.#...##........",
+    "....................#########.........######....................#.......",
+    "....................#########..........#####............................",
+    ".....................#######..........######..................#.#.......",
+    "......................######..........#####..#..............#####......#",
+    "......................######...........####..#.............#######......",
+    "......................####.............####................########.....",
+    "......................####.............###.................########.....",
+    "......................###..................................#....##......",
+    ".....................###........................................##.....#",
+    ".....................##..........................................#....#.",
+    ".....................##..............................................#..",
+    ".....................#..................................................",
+    ".....................##.................................................",
 )
-ORN_BRIGHT = []
-ORN_DIM = []
-for _c in _BASE_ORN:
-    ORN_BRIGHT.append(hw.color(_c))
-    ORN_DIM.append(hw.color(hw.mix(BG, _c, 0.38)))
+MAP_W = 72
+MAP_H = 34
+MAP_CELL = 4
+MAP_X = 89
+MAP_Y = 78
+MAP_LAT_TOP = 80.0
+MAP_LAT_BOT = -56.0
+MAP_PX_W = MAP_W * MAP_CELL
+MAP_PX_H = MAP_H * MAP_CELL
 
-FLAKE_BRIGHT = hw.color(hw.mix(BG, WHITE, 0.95))
-FLAKE_SOFT = hw.color(hw.mix(BG, WHITE, 0.65))
-
-STAR_BASE = hw.color(hw.mix(BG, hw.mix(WARN, WHITE, 0.65), 0.90))
-STAR_PULSE = hw.color(hw.mix(WHITE, BG, 0.08))
-
-# Tree tiers: (apex_y, base_y, max_half_width, color)
-TIERS = (
-    (118, 200, 60, TREE_LIGHT),
-    (180, 284, 86, TREE_MID),
-    (252, 382, 112, TREE_DARK),
-)
-
-# Ornaments: (x, y, radius, color index)
-ORNAMENTS = (
-    (233, 150, 6, 0),
-    (216, 182, 6, 1),
-    (250, 182, 6, 2),
-    (233, 208, 6, 0),
-    (204, 250, 7, 2),
-    (262, 250, 7, 1),
-    (233, 270, 7, 0),
-    (190, 340, 8, 1),
-    (276, 340, 8, 0),
-    (233, 362, 8, 2),
-    (162, 368, 7, 0),
-    (304, 368, 7, 1),
-)
-
-STAR_X = CX
-STAR_Y = 100
-STAR_R = 10
-
-LIGHT_MODES = ("TWINKLE", "CHASE", "STEADY")
-
-# Snow strips stay outside the tree so a clear with BG is safe.
-SNOW_STRIPS = ((86, 108), (358, 380))
-SNOW_TOP = 82
-SNOW_BOTTOM = 398
-SNOW_PER_STRIP = 16
+STATUS_NAMES = {
+    "en-route": "EN ROUTE",
+    "enroute": "EN ROUTE",
+    "connecting": "WAITING FOR SANTA",
+    "waiting": "WAITING FOR SANTA",
+    "before": "AT THE NORTH POLE",
+    "santa": "AT THE NORTH POLE",
+    "delivered": "DELIVERED",
+    "finished": "DELIVERED",
+    "done": "DELIVERED",
+}
 
 
-def countdown_text(year, month, day):
-    """Return the countdown line for a date."""
-    if year < 2024:
-        return "SEASON'S GREETINGS"
+# ---------------------------------------------------------------------------
+# Small helpers
+# ---------------------------------------------------------------------------
+def _clean(value, limit=30):
+    text = str(value or "").upper()
+    out = ""
+    for ch in text:
+        o = ord(ch)
+        if 32 <= o <= 126:
+            out += ch
+        else:
+            out += "?"
+    if len(out) <= limit:
+        return out
+    if limit <= 2:
+        return out[:limit]
+    return out[:limit - 2] + ".."
+
+
+def _comma(n):
+    try:
+        n = int(n)
+    except Exception:
+        return "--"
+    neg = n < 0
+    if neg:
+        n = -n
+    s = str(n)
+    out = ""
+    while len(s) > 3:
+        out = "," + s[-3:] + out
+        s = s[:-3]
+    out = s + out
+    return ("-" + out) if neg else out
+
+
+def _num(value, digits=2):
+    try:
+        v = float(value)
+    except Exception:
+        return "--"
+    return ("%." + str(int(digits)) + "f") % v
+
+
+def _fit_line(screen, text, y, color, scale=2):
+    """Draw centered text, cut down to fit inside the round screen."""
+    mid = y + (7 * scale) // 2
+    r2 = 225 * 225 - (mid - 233) * (mid - 233)
+    half = int(r2 ** 0.5) - 10 if r2 > 0 else 40
+    width = half * 2
+    max_chars = max(4, int((width + scale) // (6 * scale)))
+    text = _clean(text, max_chars)
+    while len(text) > 4 and screen.text_width(text, scale) > width:
+        text = text[:-3] + ".." if not text.endswith("..") else text[:-2]
+    screen.center_text(text, y, color, scale)
+
+
+def _iso_date(text):
+    """Turn '2026-12-24T16:14:00.479Z' into '2026-12-24 16:14 UTC'."""
+    s = str(text or "")
+    if len(s) >= 16 and "T" in s:
+        return s[0:10] + " " + s[11:16] + " UTC"
+    return s
+
+
+def _iso_time(text):
+    s = str(text or "")
+    if len(s) >= 16 and "T" in s:
+        return s[11:16] + " UTC"
+    return "--"
+
+
+def _status_name(status):
+    key = str(status or "").lower().strip()
+    if key in STATUS_NAMES:
+        return STATUS_NAMES[key]
+    if not key:
+        return "NO STATUS"
+    return _clean(key, 22)
+
+
+def _stop_text(section, limit=24):
+    if not isinstance(section, dict):
+        return "--"
+    city = section.get("city") or section.get("region") or ""
+    country = section.get("country") or ""
+    if city and country and str(city).lower() != str(country).lower():
+        return _clean(str(city) + ", " + str(country), limit)
+    if city:
+        return _clean(city, limit)
+    if country:
+        return _clean(country, limit)
+    return "--"
+
+
+def _countdown_text(year, month, day):
     if month == 12 and day == 25:
         return "MERRY CHRISTMAS!"
     if month == 12 and day > 25:
@@ -123,227 +231,492 @@ def _days_until_christmas(year, month, day):
 def current_countdown():
     try:
         t = time.localtime()
-        return countdown_text(t[0], t[1], t[2])
+        return _countdown_text(t[0], t[1], t[2])
     except Exception as e:
         print("[christmas] time read failed:", e)
         return "SEASON'S GREETINGS"
 
 
-def init_snow():
-    flakes = []
-    for lo, hi in SNOW_STRIPS:
-        span = hi - lo
-        for _ in range(SNOW_PER_STRIP):
-            size = 2 + random.randint(0, 1)
-            flakes.append([
-                lo + random.random() * (span - size),
-                SNOW_TOP + random.random() * (SNOW_BOTTOM - SNOW_TOP),
-                (random.random() - 0.5) * 0.5,
-                1.4 + random.random() * 2.2,
-                lo,
-                hi - size,
-                size,
-                random.randint(0, 1),
-            ])
-    return flakes
+# ---------------------------------------------------------------------------
+# Data
+# ---------------------------------------------------------------------------
+def _to_float(value, default=None):
+    try:
+        return float(value)
+    except Exception:
+        return default
 
 
-def update_snow(screen, flakes):
-    """Move all flakes. Returns True when the screen changed."""
-    moved = False
-    for f in flakes:
-        ox = int(f[0])
-        oy = int(f[1])
-        f[0] += f[2]
-        f[1] += f[3]
-        if f[0] < f[4]:
-            f[0] = f[4]
-            f[2] = abs(f[2])
-        elif f[0] > f[5]:
-            f[0] = f[5]
-            f[2] = -abs(f[2])
-        if f[1] > SNOW_BOTTOM:
-            f[1] = SNOW_TOP
-            f[0] = f[4] + random.random() * (f[5] - f[4])
-        nx = int(f[0])
-        ny = int(f[1])
-        if nx == ox and ny == oy:
+def parse_tracker(data):
+    """Turn the tracker JSON into one simple info dict, or None."""
+    if not isinstance(data, dict):
+        return None
+    status = _status_name(data.get("status"))
+    loc = data.get("location")
+    info = {
+        "status": status,
+        "timestamp": _iso_date(data.get("timestamp")),
+        "lat": None,
+        "lng": None,
+        "heading": None,
+        "progress": None,
+        "duration_hours": None,
+        "journey_start": "",
+        "journey_end": "",
+        "presents": None,
+        "current": None,
+        "next": None,
+        "last": None,
+        "route_stop": None,
+        "total_stops": None,
+        "cursor": None,
+        "visited": [],
+        "source": "NORAD",
+    }
+    if isinstance(loc, dict):
+        info["lat"] = _to_float(loc.get("lat"))
+        info["lng"] = _to_float(loc.get("lng"))
+        info["heading"] = loc.get("heading")
+    journey = data.get("journey")
+    if isinstance(journey, dict):
+        info["progress"] = _to_float(journey.get("progress"))
+        info["duration_hours"] = _to_float(journey.get("durationHours"))
+        info["journey_start"] = _iso_time(journey.get("start"))
+        info["journey_end"] = _iso_time(journey.get("end"))
+    if data.get("presentsDelivered") is not None:
+        info["presents"] = data.get("presentsDelivered")
+    for key in ("current", "next", "lastVisited"):
+        sec = data.get(key)
+        if not isinstance(sec, dict):
             continue
-        size = f[6]
-        screen.fill_rect(ox, oy, size, size, BG)
-        color = FLAKE_BRIGHT if f[7] == 0 else FLAKE_SOFT
-        screen.fill_rect(nx, ny, size, size, color)
-        moved = True
-    return moved
+        item = {
+            "route_index": sec.get("routeIndex"),
+            "city": _clean(sec.get("city") or "", 20),
+            "country": _clean(sec.get("country") or "", 20),
+            "region": _clean(sec.get("region") or "", 20),
+            "code": _clean(sec.get("countryCode") or "", 4),
+            "arrival": _iso_time(sec.get("arrival")),
+            "lat": None,
+            "lng": None,
+        }
+        sloc = sec.get("location")
+        if isinstance(sloc, dict):
+            item["lat"] = _to_float(sloc.get("lat"))
+            item["lng"] = _to_float(sloc.get("lng"))
+        target = "current" if key == "current" else (
+            "next" if key == "next" else "last")
+        info[target] = item
+    route = data.get("route")
+    if isinstance(route, dict):
+        info["route_stop"] = route.get("stop")
+        info["total_stops"] = route.get("totalStops")
+        info["cursor"] = route.get("cursor")
+    visited = data.get("visitedSince")
+    if isinstance(visited, list):
+        for sec in visited:
+            if isinstance(sec, dict):
+                name = sec.get("city") or sec.get("country") or ""
+                if name:
+                    info["visited"].append(_clean(name, 16))
+    # Fill a missing map position from the current stop.
+    if (info["lat"] is None or info["lng"] is None) and \
+            info["current"] is not None:
+        if info["lat"] is None:
+            info["lat"] = info["current"]["lat"]
+        if info["lng"] is None:
+            info["lng"] = info["current"]["lng"]
+    if info["lat"] is None:
+        return None
+    if info["progress"] is None and info["current"] is not None:
+        if info["total_stops"] and info["current"]["route_index"] is not None:
+            try:
+                info["progress"] = (float(info["current"]["route_index"]) /
+                                    float(info["total_stops"]))
+            except Exception:
+                pass
+    return info
 
 
-def _draw_ornament(screen, orn, lit):
-    x, y, r, ci = orn
-    if lit:
-        screen.circle(x, y, r, ORN_BRIGHT[ci], filled=True)
-        screen.fill_rect(x - r // 3 - 1, y - r // 3 - 1, 2, 2, WHITE)
+def parse_fallback(data):
+    """Parse the simple location-only reply into the same info dict."""
+    if not isinstance(data, dict):
+        return None
+    if str(data.get("status") or "").upper() != "OK":
+        return None
+    loc = str(data.get("location") or "")
+    parts = loc.split(",")
+    if len(parts) < 2:
+        return None
+    lat = _to_float(parts[0])
+    lng = _to_float(parts[1])
+    if lat is None or lng is None:
+        return None
+    now = _to_float(data.get("now"))
+    takeoff = _to_float(data.get("takeoff"))
+    duration = _to_float(data.get("duration"))
+    progress = None
+    if now is not None and takeoff is not None and duration:
+        progress = (now - takeoff) / duration
+        if progress < 0:
+            progress = 0.0
+        if progress > 1:
+            progress = 1.0
+    return {
+        "status": "EN ROUTE" if progress is not None and progress > 0 else
+                  "AT THE NORTH POLE",
+        "timestamp": "",
+        "lat": lat,
+        "lng": lng,
+        "heading": None,
+        "progress": progress,
+        "duration_hours": None,
+        "journey_start": "",
+        "journey_end": "",
+        "presents": None,
+        "current": None,
+        "next": None,
+        "last": None,
+        "route_stop": None,
+        "total_stops": None,
+        "cursor": None,
+        "visited": [],
+        "source": "SANTA API",
+    }
+
+
+def fetch_info(wifi):
+    """Get the latest Santa data. Returns (info, error)."""
+    if not wifi.is_connected():
+        wifi.connect()
+    if not wifi.is_connected():
+        return None, "NO WIFI CONNECTION"
+    data = hw.get_json(API_URL, timeout=12)
+    info = parse_tracker(data)
+    if info is not None:
+        print("[christmas] tracker:", info["status"], info["lat"], info["lng"])
+        return info, None
+    # Fallback: simple location endpoint.
+    data = hw.get_json(FALLBACK_URL, timeout=12)
+    info = parse_fallback(data)
+    if info is not None:
+        print("[christmas] fallback:", info["lat"], info["lng"])
+        return info, None
+    return None, "NO SANTA DATA"
+
+
+# ---------------------------------------------------------------------------
+# Drawing
+# ---------------------------------------------------------------------------
+def _map_point(lat, lng):
+    x = (float(lng) + 180.0) / 360.0 * MAP_PX_W
+    y = (MAP_LAT_TOP - float(lat)) / (MAP_LAT_TOP - MAP_LAT_BOT) * MAP_PX_H
+    if x < 2:
+        x = 2
+    if x > MAP_PX_W - 6:
+        x = MAP_PX_W - 6
+    if y < 0:
+        y = 0
+    if y > MAP_PX_H - 6:
+        y = MAP_PX_H - 6
+    return MAP_X + int(x), MAP_Y + int(y)
+
+
+def draw_world_map(screen, info, highlight=True):
+    """Draw the land bitmap and mark Santa's location."""
+    screen.rect(MAP_X - 2, MAP_Y - 2, MAP_PX_W + 4, MAP_PX_H + 4, BORDER, 2)
+    for r in range(MAP_H):
+        row = MAP_ROWS[r]
+        c = 0
+        while c < MAP_W:
+            if row[c] != "#":
+                c += 1
+                continue
+            start = c
+            while c < MAP_W and row[c] == "#":
+                c += 1
+            screen.fill_rect(MAP_X + start * MAP_CELL,
+                             MAP_Y + r * MAP_CELL,
+                             (c - start) * MAP_CELL, MAP_CELL, LAND)
+    if info is None or info.get("lat") is None or info.get("lng") is None:
+        return
+    mx, my = _map_point(info["lat"], info["lng"])
+    if highlight:
+        screen.circle(mx + 2, my + 2, 8, WARN, filled=True)
+        screen.fill_rect(mx - 2, my - 2, 8, 8, WHITE)
     else:
-        screen.circle(x, y, r, ORN_DIM[ci], filled=True)
+        screen.fill_rect(mx - 2, my - 2, 8, 8, MARK)
 
 
-def update_ornaments(screen, ornaments, lit, mode, now):
-    """Redraw only ornaments whose lit state changed."""
-    changed = False
-    count = len(ornaments)
-    if mode == 2:
-        for i in range(count):
-            if not lit[i]:
-                lit[i] = True
-                _draw_ornament(screen, ornaments[i], True)
-                changed = True
-        return changed
-    if mode == 0:
-        step = now // 450
-        for i in range(count):
-            want = ((step + i) % 2) == 0
-            if want != lit[i]:
-                lit[i] = want
-                _draw_ornament(screen, ornaments[i], want)
-                changed = True
-        return changed
-    active = (now // 140) % count
-    for i in range(count):
-        want = (i == active)
-        if want != lit[i]:
-            lit[i] = want
-            _draw_ornament(screen, ornaments[i], want)
-            changed = True
-    return changed
+def _bar(screen, x, y, w, h, percent):
+    if percent is None:
+        percent = 0.0
+    try:
+        percent = float(percent)
+    except Exception:
+        percent = 0.0
+    if percent < 0:
+        percent = 0.0
+    if percent > 1:
+        percent = 1.0
+    screen.rect(x, y, w, h, BORDER, 2)
+    fill_w = int((w - 4) * percent)
+    if fill_w >= 4:
+        screen.fill_rect(x + 2, y + 2, fill_w - (fill_w % 2), h - 4, BAR_FILL)
 
 
-def update_star(screen, pulse):
-    """Redraw only the small center circle of the star."""
-    screen.circle(STAR_X, STAR_Y, 4,
-                  STAR_PULSE if pulse else STAR_BASE, filled=True)
-
-
-def update_countdown(screen, text):
-    screen.fill_rect(100, 56, 266, 20, BG)
-    screen.center_text(text, 58, ACCENT, 2)
-
-
-def update_mode_label(screen, text):
-    screen.fill_rect(160, 408, 146, 22, GROUND)
-    screen.center_text(text, 412, BG, 2)
-
-
-def _circle_half(y):
-    dy = y - 233
-    r2 = 225 * 225 - dy * dy
-    if r2 <= 0:
-        return 0
-    return int(r2 ** 0.5)
-
-
-def draw_scene(screen, countdown):
-    """Draw the static scene and first frame parts one time."""
+def draw_map_page(screen, info):
     screen.clear(BG)
+    screen.center_text("NORAD SANTA", 34, ACCENT, 3)
+    if info is None:
+        _fit_line(screen, "WAITING FOR DATA", 64, MUTED)
+        draw_world_map(screen, None)
+        _fit_line(screen, current_countdown(), 226, TEXT)
+        _fit_line(screen, "TAP: RETRY", 344, MUTED)
+        _fit_line(screen, "HOLD BOOT: EXIT", 370, MUTED)
+        screen.show()
+        return
 
-    # Ground snow. Use 2-pixel rows at even y so the display driver does
-    # not expand odd 1-pixel boxes out of place.
-    for y in range(404, 438, 2):
-        half = _circle_half(y) - 6
-        if half > 0:
-            screen.fill_rect(CX - half, y, half * 2, 2, GROUND)
+    status = info["status"]
+    stamp = info["timestamp"]
+    clock = stamp[11:16] + " UTC" if len(stamp) >= 16 else ""
+    head = status if not clock else (status + "  " + clock)
+    _fit_line(screen, head, 62, MUTED)
+    draw_world_map(screen, info)
 
-    # Tree tiers as horizontal rows (even y, 2-pixel rows).
-    for apex, base, max_half, color in TIERS:
-        span = base - apex
-        y = apex
-        while y <= base:
-            half = (y - apex) * max_half // span
-            screen.fill_rect(CX - half, y, half * 2 + 2, 2, color)
-            y += 2
+    cur = info.get("current")
+    nxt = info.get("next")
+    if cur is not None:
+        _fit_line(screen, "AT " + _stop_text(cur, 20), 222, TEXT)
+    else:
+        _fit_line(screen, "LAT %s  LNG %s" % (
+            _num(info.get("lat")), _num(info.get("lng"))), 222, TEXT)
+    if nxt is not None:
+        _fit_line(screen, "NEXT " + _stop_text(nxt, 19), 246, MUTED)
+    else:
+        _fit_line(screen, info["source"], 246, MUTED)
 
-    # Trunk.
-    screen.fill_rect(CX - 13, 382, 26, 24, TRUNK)
+    presents = info.get("presents")
+    if presents is not None:
+        _fit_line(screen, "PRESENTS " + _comma(presents), 272, ACCENT)
+    prog = info.get("progress")
+    pct = "%d%%" % int((prog or 0) * 100 + 0.5) if prog is not None else "--"
+    stop = info.get("route_stop")
+    total = info.get("total_stops")
+    if stop is not None and total is not None:
+        _fit_line(screen, "JOURNEY %s  STOP %s/%s" % (
+            pct, stop, total), 296, MUTED)
+    else:
+        _fit_line(screen, "JOURNEY " + pct, 296, MUTED)
+    _bar(screen, MAP_X, 320, MAP_PX_W, 14, prog)
 
-    # All ornaments start lit (update_ornaments dims them as needed).
-    lit = []
-    for orn in ORNAMENTS:
-        _draw_ornament(screen, orn, True)
-        lit.append(True)
-
-    # Star base and rays.
-    for dx, dy in ((1, 0), (0, 1), (1, 1), (1, -1)):
-        screen.line(STAR_X - dx * 16, STAR_Y - dy * 16,
-                    STAR_X + dx * 16, STAR_Y + dy * 16, STAR_BASE, 2)
-    screen.circle(STAR_X, STAR_Y, STAR_R, STAR_BASE, filled=True)
-    update_star(screen, True)
-
-    # Top texts (scale 2 only: scale 1 pixels smear on this driver).
-    screen.center_text("BOOT: MODE", 14, MUTED, 2)
-    screen.center_text("MERRY CHRISTMAS", 34, TEXT, 2)
-    update_countdown(screen, countdown)
-    update_mode_label(screen, LIGHT_MODES[0])
+    _fit_line(screen, "TAP: INFO   BOOT: REFRESH", 346, MUTED)
+    _fit_line(screen, "HOLD BOOT: EXIT", 370, MUTED)
     screen.show()
-    return lit
 
 
+def draw_santa_page(screen, info):
+    screen.clear(BG)
+    screen.center_text("SANTA INFO", 34, ACCENT, 3)
+    y = 62
+    step = 23
+    if info is None:
+        _fit_line(screen, "NO DATA YET", y, WARN)
+        y += step
+        _fit_line(screen, "TAP TO RETRY", y, MUTED)
+        _fit_line(screen, "HOLD BOOT: EXIT", 376, MUTED)
+        screen.show()
+        return
+
+    _fit_line(screen, "STATUS: " + info["status"], y, TEXT)
+    y += step
+    if info.get("timestamp"):
+        _fit_line(screen, "TIME: " + info["timestamp"], y, MUTED)
+        y += step
+    lat = info.get("lat")
+    lng = info.get("lng")
+    line = "LAT %s  LNG %s" % (_num(lat), _num(lng))
+    if lat is not None and lng is not None:
+        ns = "N" if lat >= 0 else "S"
+        ew = "E" if lng >= 0 else "W"
+        line = "POS %s%s  %s%s" % (_num(abs(lat)), ns, _num(abs(lng)), ew)
+    _fit_line(screen, line, y, TEXT)
+    y += step
+    heading = info.get("heading")
+    prog = info.get("progress")
+    pct = "%d%%" % int(prog * 100 + 0.5) if prog is not None else "--"
+    if heading is not None:
+        _fit_line(screen, "HEADING %s  PROGRESS %s" % (
+            _clean(heading, 5), pct), y, MUTED)
+    else:
+        _fit_line(screen, "PROGRESS " + pct, y, MUTED)
+    y += step
+    hours = info.get("duration_hours")
+    if hours is not None:
+        _fit_line(screen, "JOURNEY %s  TIME %s" % (
+            pct, _num(hours, 0) + "H"), y, MUTED)
+        y += step
+    if info.get("journey_start") or info.get("journey_end"):
+        _fit_line(screen, "START %s  END %s" % (
+            info.get("journey_start") or "--",
+            info.get("journey_end") or "--"), y, MUTED)
+        y += step
+    presents = info.get("presents")
+    _fit_line(screen, "PRESENTS: " + (
+        _comma(presents) if presents is not None else "--"), y, ACCENT)
+    y += step
+    cur = info.get("current")
+    if cur is not None:
+        _fit_line(screen, "NOW: " + _stop_text(cur, 20), y, TEXT)
+        y += step
+        reg = cur.get("region") or cur.get("country") or ""
+        code = cur.get("code") or ""
+        _fit_line(screen, "REGION: %s (%s)" % (reg or "--", code or "--"),
+                  y, MUTED)
+        y += step
+        _fit_line(screen, "ARRIVED %s" % cur.get("arrival", "--"), y, MUTED)
+        y += step
+        _fit_line(screen, "STOP #%s" % (
+            cur.get("route_index") if cur.get("route_index") is not None
+            else "--"), y, MUTED)
+        y += step
+    _fit_line(screen, "SOURCE: " + info["source"], y, MUTED)
+
+    _fit_line(screen, "TAP: ROUTE  BOOT: REFRESH", 344, MUTED)
+    _fit_line(screen, "HOLD BOOT: EXIT", 370, MUTED)
+    screen.show()
+
+
+def draw_route_page(screen, info):
+    screen.clear(BG)
+    screen.center_text("SANTA ROUTE", 34, ACCENT, 3)
+    y = 62
+    step = 23
+    if info is None:
+        _fit_line(screen, "NO DATA YET", y, WARN)
+        _fit_line(screen, "HOLD BOOT: EXIT", 376, MUTED)
+        screen.show()
+        return
+
+    cur = info.get("current")
+    nxt = info.get("next")
+    last = info.get("last")
+    if cur is not None:
+        _fit_line(screen, "CURRENT:", y, MUTED)
+        y += step
+        _fit_line(screen, _stop_text(cur, 22), y, TEXT)
+        y += step
+        if cur.get("lat") is not None and cur.get("lng") is not None:
+            _fit_line(screen, "POS %s  %s" % (
+                _num(cur["lat"]), _num(cur["lng"])), y, MUTED)
+            y += step
+        _fit_line(screen, "ARRIVE %s" % cur.get("arrival", "--"), y, MUTED)
+        y += step
+    if nxt is not None:
+        _fit_line(screen, "NEXT: " + _stop_text(nxt, 20), y, ACCENT)
+        y += step
+        _fit_line(screen, "ARRIVE %s" % nxt.get("arrival", "--"), y, MUTED)
+        y += step
+        if nxt.get("lat") is not None and nxt.get("lng") is not None:
+            _fit_line(screen, "POS %s  %s" % (
+                _num(nxt["lat"]), _num(nxt["lng"])), y, MUTED)
+            y += step
+    if last is not None:
+        _fit_line(screen, "LAST VISITED: " + _stop_text(last, 17), y, MUTED)
+        y += step
+    stop = info.get("route_stop")
+    total = info.get("total_stops")
+    cursor = info.get("cursor")
+    _fit_line(screen, "ROUTE STOP %s/%s  CURSOR %s" % (
+        stop if stop is not None else "--",
+        total if total is not None else "--",
+        cursor if cursor is not None else "--"), y, MUTED)
+    y += step
+    visited = info.get("visited") or []
+    _fit_line(screen, "VISITED SINCE: %d" % len(visited), y, MUTED)
+    y += step
+    if visited:
+        _fit_line(screen, " ".join(visited[:3]), y, TEXT)
+        y += step
+    presents = info.get("presents")
+    if presents is not None:
+        _fit_line(screen, "DELIVERED: " + _comma(presents), y, ACCENT)
+    _fit_line(screen, "TAP: MAP  BOOT: REFRESH", 344, MUTED)
+    _fit_line(screen, "HOLD BOOT: EXIT", 370, MUTED)
+    screen.show()
+
+
+def draw_screen(screen, info, page, error):
+    if info is None:
+        screen.clear(BG)
+        screen.center_text("NORAD SANTA", 34, ACCENT, 3)
+        _fit_line(screen, "NO SANTA DATA", 70, WARN)
+        if error:
+            _fit_line(screen, error, 96, TEXT)
+        draw_world_map(screen, None)
+        _fit_line(screen, current_countdown(), 226, ACCENT)
+        _fit_line(screen, "TAP: RETRY", 344, MUTED)
+        _fit_line(screen, "HOLD BOOT: EXIT", 370, MUTED)
+        screen.show()
+        return
+    if page == 0:
+        draw_map_page(screen, info)
+    elif page == 1:
+        draw_santa_page(screen, info)
+    else:
+        draw_route_page(screen, info)
+
+
+# ---------------------------------------------------------------------------
+# Main loop
+# ---------------------------------------------------------------------------
 def main():
     screen = hw.Screen(auto_refresh=False)
     touch = hw.TouchPad()
     boot = hw.Button()
+    wifi = hw.WiFi()
 
-    flakes = init_snow()
-    mode = 0
-    countdown = current_countdown()
-    lit = draw_scene(screen, countdown)
-
+    info = None
+    error = ""
+    page = 0
+    dirty = True
+    refresh_now = True
+    last_fetch = None
+    prev_touch = None
+    touch_down = None
+    touch_moved = False
     boot_down = None
-    touch_down = False
-    pulse = True
-    last_pulse = time.ticks_ms()
-    last_count = time.ticks_ms()
-    last_mode = mode
+
+    screen.clear(BG)
+    screen.center_text("NORAD SANTA", 170, ACCENT, 3)
+    screen.center_text("CONNECTING...", 230, MUTED, 2)
+    screen.show()
 
     while True:
         now = time.ticks_ms()
-        changed = False
 
-        # Tap changes the light mode.
+        # Touch: down then up with little movement means a tap.
         p = touch.read()
         if p is not None:
-            if not touch_down:
-                touch_down = True
-                mode = (mode + 1) % 3
-        else:
-            touch_down = False
+            if prev_touch is None:
+                touch_down = p
+                touch_moved = False
+            elif touch_down is not None:
+                dx = p[0] - touch_down[0]
+                dy = p[1] - touch_down[1]
+                if dx * dx + dy * dy > 900:
+                    touch_moved = True
+            prev_touch = p
+        elif prev_touch is not None:
+            if touch_down is not None and not touch_moved:
+                if info is None:
+                    refresh_now = True
+                else:
+                    page = (page + 1) % 3
+                    dirty = True
+            prev_touch = None
+            touch_down = None
 
-        if mode != last_mode:
-            update_mode_label(screen, LIGHT_MODES[mode])
-            last_mode = mode
-            changed = True
-
-        if update_snow(screen, flakes):
-            changed = True
-
-        if update_ornaments(screen, ORNAMENTS, lit, mode, now):
-            changed = True
-
-        if time.ticks_diff(now, last_pulse) >= 600:
-            last_pulse = now
-            pulse = not pulse
-            update_star(screen, pulse)
-            changed = True
-
-        if time.ticks_diff(now, last_count) >= 1000:
-            last_count = now
-            new_count = current_countdown()
-            if new_count != countdown:
-                countdown = new_count
-                update_countdown(screen, countdown)
-                changed = True
-
-        if changed:
-            screen.show()
-
-        # BOOT: short press changes mode, long hold exits.
+        # BOOT: short press refreshes, long hold exits.
         if boot.pressed():
             if boot_down is None:
                 boot_down = now
@@ -355,9 +728,34 @@ def main():
                 held = time.ticks_diff(now, boot_down)
                 boot_down = None
                 if held >= 40:
-                    mode = (mode + 1) % 3
+                    refresh_now = True
 
-        time.sleep_ms(35)
+        if last_fetch is not None:
+            interval = 45000 if info is not None else 15000
+            if time.ticks_diff(now, last_fetch) >= interval:
+                refresh_now = True
+
+        if refresh_now:
+            refresh_now = False
+            if info is not None:
+                # Show old data while the new data loads.
+                pass
+            error = ""
+            new_info, err = fetch_info(wifi)
+            if new_info is not None:
+                info = new_info
+                error = ""
+            else:
+                error = err or "NO SANTA DATA"
+                # Keep the last good data when a refresh fails.
+            last_fetch = time.ticks_ms()
+            dirty = True
+
+        if dirty:
+            draw_screen(screen, info, page, error)
+            dirty = False
+
+        time.sleep_ms(40)
 
 
 if __name__ == "__main__":
