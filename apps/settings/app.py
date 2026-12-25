@@ -722,6 +722,18 @@ def handle_ble_command(data, screen, cfg, opts, brightness, rotation,
             else:
                 _reply("OK bt=off")
         elif arg == "on":
+            if not bt_on:
+                bt_on = True
+                set_bluetooth_enabled(opts, True)
+                if bt is None:
+                    try:
+                        section = opts.get("bluetooth") or {}
+                        name = str(section.get("name", "ESP-OS")) or "ESP-OS"
+                        bt = hw.get_bluetooth(name)
+                    except Exception as e:
+                        print("[settings] bluetooth start failed:", e)
+                        bt = None
+                changed = True
             _reply("OK bt=on")
         else:
             _reply("ERR bt on/off")

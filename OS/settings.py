@@ -193,7 +193,7 @@ WIFI_AP_SSID = str(_h.get("ssid", "ESP-OS-AP"))
 WIFI_AP_PASSWORD = str(_h.get("password", "esp-os-1234"))
 
 _b = _opts.get("bluetooth", {})
-BLUETOOTH_ENABLED = _bool(_b.get("enabled", False))
+BLUETOOTH_ENABLED = _bool(_b.get("enabled", True))
 BLUETOOTH_NAME = str(_b.get("name", "ESP-OS"))
 
 _th = _section(_cfg, "theme")

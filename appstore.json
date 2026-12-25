@@ -254,7 +254,7 @@
     {
       "name": "Settings",
       "folder": "settings",
-      "updated": "2026-12-22",
+      "updated": "2026-12-25",
       "description": "Change display, touch, WiFi and Bluetooth settings.",
       "files": [
         "app.py",
