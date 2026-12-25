@@ -50,6 +50,17 @@
       ]
     },
     {
+      "name": "App Store",
+      "folder": "appstore",
+      "updated": "2026-12-22",
+      "description": "Install, update and remove apps.",
+      "files": [
+        "app.py",
+        "hardware.py",
+        "settings.json"
+      ]
+    },
+    {
       "name": "BitChat",
       "folder": "bitchat",
       "updated": "2026-12-22",
@@ -71,6 +82,37 @@
       ]
     },
     {
+      "name": "Breakout",
+      "folder": "breakout",
+      "updated": "2026-12-24",
+      "description": "Bounce the ball and smash every brick.",
+      "files": [
+        "app.py",
+        "hardware.py",
+        "settings.json"
+      ]
+    },
+    {
+      "name": "Christmas",
+      "folder": "christmas",
+      "updated": "2026-12-24",
+      "description": "Track Santa on a map with live NORAD data.",
+      "files": [
+        "app.py",
+        "hardware.py"
+      ]
+    },
+    {
+      "name": "Clock 2",
+      "folder": "clock2",
+      "updated": "2026-12-24",
+      "description": "Oats Jenkins' better clock: 20 hour day.",
+      "files": [
+        "app.py",
+        "hardware.py"
+      ]
+    },
+    {
       "name": "D&D Wiki",
       "folder": "dnd_wiki",
       "updated": "2026-12-22",
@@ -80,7 +122,103 @@
         "hardware.py"
       ]
     },
-    
+    {
+      "name": "Device Info",
+      "folder": "device_info",
+      "updated": "2026-12-22",
+      "description": "Show board, memory, WiFi and Bluetooth details.",
+      "files": [
+        "app.py",
+        "hardware.py"
+      ]
+    },
+    {
+      "name": "Flappy Bird",
+      "folder": "flappy",
+      "updated": "2026-12-24",
+      "description": "Tap to flap through the pipes.",
+      "files": [
+        "app.py",
+        "hardware.py",
+        "settings.json"
+      ]
+    },
+    {
+      "name": "FlashForge",
+      "folder": "flashforge",
+      "updated": "2026-12-25",
+      "description": "Monitor a FlashForge Adventurer 5M printer.",
+      "files": [
+        "app.py",
+        "hardware.py",
+        "settings.json"
+      ]
+    },
+    {
+      "name": "Meowdoku",
+      "folder": "meowdoku",
+      "updated": "2026-12-22",
+      "description": "Cat logic puzzle with 4x4 and 5x5 grids.",
+      "files": [
+        "app.py",
+        "hardware.py",
+        "settings.json"
+      ]
+    },
+    {
+      "name": "Minesweeper",
+      "folder": "minesweeper",
+      "updated": "2026-12-24",
+      "description": "Open cells, flag mines and beat your time.",
+      "files": [
+        "app.py",
+        "hardware.py",
+        "settings.json"
+      ]
+    },
+    {
+      "name": "News",
+      "folder": "news",
+      "updated": "2026-12-22",
+      "description": "Read RSS news feeds with BLE feed controls.",
+      "files": [
+        "app.py",
+        "hardware.py",
+        "settings.json"
+      ]
+    },
+    {
+      "name": "Phone",
+      "folder": "phone",
+      "updated": "2026-12-22",
+      "description": "Ring your phone, torch, volume and media controls.",
+      "files": [
+        "app.py",
+        "hardware.py"
+      ]
+    },
+    {
+      "name": "Pong",
+      "folder": "pong",
+      "updated": "2026-12-24",
+      "description": "Classic paddle and ball game.",
+      "files": [
+        "app.py",
+        "hardware.py",
+        "settings.json"
+      ]
+    },
+    {
+      "name": "Radio",
+      "folder": "radio",
+      "updated": "2026-12-22",
+      "description": "Play internet radio streams.",
+      "files": [
+        "app.py",
+        "hardware.py",
+        "settings.json"
+      ]
+    },
     {
       "name": "Recorder",
       "folder": "recorder",
@@ -103,53 +241,10 @@
       ]
     },
     {
-      "name": "Time Tools",
-      "folder": "time_tools",
-      "updated": "2026-12-22",
-      "description": "Timer, alarms and stopwatch in one app.",
-      "files": [
-        "app.py",
-        "hardware.py",
-        "settings.json"
-      ]
-    },
-    {
-      "name": "Watch",
-      "folder": "watch",
-      "updated": "2026-12-22",
-      "description": "Clock, date and weather on one screen.",
-      "files": [
-        "app.py",
-        "hardware.py",
-        "settings.json"
-      ]
-    },
-    {
-      "name": "App Store",
-      "folder": "appstore",
-      "updated": "2026-12-22",
-      "description": "Install, update and remove apps.",
-      "files": [
-        "app.py",
-        "hardware.py",
-        "settings.json"
-      ]
-    },
-    {
-      "name": "Device Info",
-      "folder": "device_info",
-      "updated": "2026-12-22",
-      "description": "Show board, memory, WiFi and Bluetooth details.",
-      "files": [
-        "app.py",
-        "hardware.py"
-      ]
-    },
-    {
-      "name": "Radio",
-      "folder": "radio",
-      "updated": "2026-12-22",
-      "description": "Play internet radio streams.",
+      "name": "Roshambo",
+      "folder": "roshambo",
+      "updated": "2026-12-24",
+      "description": "Rock, paper, scissors against the board.",
       "files": [
         "app.py",
         "hardware.py",
@@ -167,103 +262,6 @@
       ]
     },
     {
-      "name": "Weather",
-      "folder": "weather",
-      "updated": "2026-12-22",
-      "description": "Show current weather and forecast.",
-      "files": [
-        "app.py",
-        "hardware.py",
-        "settings.json"
-      ]
-    },
-    {
-      "name": "Web Host",
-      "folder": "web_host",
-      "updated": "2026-12-22",
-      "description": "Host web pages from the board.",
-      "files": [
-        "app.py",
-        "hardware.py",
-        "site/index.html"
-      ]
-    },
-    {
-      "name": "News",
-      "folder": "news",
-      "updated": "2026-12-22",
-      "description": "Read RSS news feeds with BLE feed controls.",
-      "files": [
-        "app.py",
-        "hardware.py",
-        "settings.json"
-      ]
-    },
-    {
-      "name": "Meowdoku",
-      "folder": "meowdoku",
-      "updated": "2026-12-22",
-      "description": "Cat logic puzzle with 4x4 and 5x5 grids.",
-      "files": [
-        "app.py",
-        "hardware.py",
-        "settings.json"
-      ]
-    },
-    {
-      "name": "Christmas",
-      "folder": "christmas",
-      "updated": "2026-12-24",
-      "description": "Track Santa on a map with live NORAD data.",
-      "files": [
-        "app.py",
-        "hardware.py"
-      ]
-    },
-    {
-      "name": "Phone",
-      "folder": "phone",
-      "updated": "2026-12-22",
-      "description": "Ring your phone, torch, volume and media controls.",
-      "files": [
-        "app.py",
-        "hardware.py"
-      ]
-    },
-    {
-      "name": "Flappy Bird",
-      "folder": "flappy",
-      "updated": "2026-12-24",
-      "description": "Tap to flap through the pipes.",
-      "files": [
-        "app.py",
-        "hardware.py",
-        "settings.json"
-      ]
-    },
-    {
-      "name": "Pong",
-      "folder": "pong",
-      "updated": "2026-12-24",
-      "description": "Classic paddle and ball game.",
-      "files": [
-        "app.py",
-        "hardware.py",
-        "settings.json"
-      ]
-    },
-    {
-      "name": "Roshambo",
-      "folder": "roshambo",
-      "updated": "2026-12-24",
-      "description": "Rock, paper, scissors against the board.",
-      "files": [
-        "app.py",
-        "hardware.py",
-        "settings.json"
-      ]
-    },
-    {
       "name": "Snake",
       "folder": "snake",
       "updated": "2026-12-24",
@@ -275,10 +273,32 @@
       ]
     },
     {
+      "name": "Space Invaders",
+      "folder": "invaders",
+      "updated": "2026-12-24",
+      "description": "Shoot down waves of alien invaders.",
+      "files": [
+        "app.py",
+        "hardware.py",
+        "settings.json"
+      ]
+    },
+    {
       "name": "Sudoku",
       "folder": "sudoku",
       "updated": "2026-12-24",
       "description": "Fill the 9x9 number grid.",
+      "files": [
+        "app.py",
+        "hardware.py",
+        "settings.json"
+      ]
+    },
+    {
+      "name": "Tamagotchi",
+      "folder": "tamagotchi",
+      "updated": "2026-12-24",
+      "description": "Raise and care for a small virtual pet.",
       "files": [
         "app.py",
         "hardware.py",
@@ -319,20 +339,10 @@
       ]
     },
     {
-      "name": "Clock 2",
-      "folder": "clock2",
-      "updated": "2026-12-24",
-      "description": "Oats Jenkins' better clock: 20 hour day.",
-      "files": [
-        "app.py",
-        "hardware.py"
-      ]
-    },
-    {
-      "name": "Minesweeper",
-      "folder": "minesweeper",
-      "updated": "2026-12-24",
-      "description": "Open cells, flag mines and beat your time.",
+      "name": "Time Tools",
+      "folder": "time_tools",
+      "updated": "2026-12-22",
+      "description": "Timer, alarms and stopwatch in one app.",
       "files": [
         "app.py",
         "hardware.py",
@@ -340,10 +350,10 @@
       ]
     },
     {
-      "name": "Breakout",
-      "folder": "breakout",
-      "updated": "2026-12-24",
-      "description": "Bounce the ball and smash every brick.",
+      "name": "Watch",
+      "folder": "watch",
+      "updated": "2026-12-22",
+      "description": "Clock, date and weather on one screen.",
       "files": [
         "app.py",
         "hardware.py",
@@ -351,10 +361,10 @@
       ]
     },
     {
-      "name": "Space Invaders",
-      "folder": "invaders",
-      "updated": "2026-12-24",
-      "description": "Shoot down waves of alien invaders.",
+      "name": "Weather",
+      "folder": "weather",
+      "updated": "2026-12-22",
+      "description": "Show current weather and forecast.",
       "files": [
         "app.py",
         "hardware.py",
@@ -362,25 +372,14 @@
       ]
     },
     {
-      "name": "Tamagotchi",
-      "folder": "tamagotchi",
-      "updated": "2026-12-24",
-      "description": "Raise and care for a small virtual pet.",
+      "name": "Web Host",
+      "folder": "web_host",
+      "updated": "2026-12-22",
+      "description": "Host web pages from the board.",
       "files": [
         "app.py",
         "hardware.py",
-        "settings.json"
-      ]
-    },
-    {
-      "name": "FlashForge",
-      "folder": "flashforge",
-      "updated": "2026-12-25",
-      "description": "Monitor a FlashForge Adventurer 5M printer.",
-      "files": [
-        "app.py",
-        "hardware.py",
-        "settings.json"
+        "site/index.html"
       ]
     }
   ]
