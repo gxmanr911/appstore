@@ -1,5 +1,5 @@
 {
-  "printer_ip": "",
+  "printer_ip": "192.168.0.169",
   "serial": "",
   "check_code": "",
   "port": 8898,
