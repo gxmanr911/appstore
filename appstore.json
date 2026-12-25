@@ -371,6 +371,17 @@
         "hardware.py",
         "settings.json"
       ]
+    },
+    {
+      "name": "FlashForge",
+      "folder": "flashforge",
+      "updated": "2026-12-25",
+      "description": "Monitor a FlashForge Adventurer 5M printer.",
+      "files": [
+        "app.py",
+        "hardware.py",
+        "settings.json"
+      ]
     }
   ]
 }

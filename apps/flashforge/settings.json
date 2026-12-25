@@ -1,0 +1,7 @@
+{
+  "printer_ip": "",
+  "serial": "",
+  "check_code": "",
+  "port": 8898,
+  "poll_ms": 2000
+}
